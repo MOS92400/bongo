@@ -69,7 +69,7 @@ therefore start with measurement (US-S1, US-P1) and set targets from it.
 | F | Certificates for users and S/MIME | US-016, US-017 (v0.17 PRD) | v0.18 |
 | S | Storage efficiency | US-S1 to US-S6 | v0.19 |
 | P | Performance | US-P1 to US-P6 | v0.19 and v0.20 |
-| R | Reliability on one node | US-R1 to US-R3 | v0.20 |
+| R | Reliability on one node | US-R1 to US-R4 | v0.20 |
 | C | Compatibility and stability promises | US-C1 to US-C3 | v0.21 (1.0 release candidate) |
 | Q | Release quality | US-Q1 to US-Q4 | v0.21 then 1.0.0 |
 
@@ -385,6 +385,34 @@ temporary-failure path").
       uuencoded bodies and `message/global` are not inspected by the
       attachment policy; registration-listener connection cap and log rate
       limit.
+
+#### US-R4: Spam reports from mail clients train the filter
+**Size:** M. **Source:** operator, 2026-12-04.
+
+Only the web UI's "Mark as spam" and "Not spam" train the per-user Bayes
+filter today (`MarkSpam` and `MarkNotSpam` in
+`internal/web/handlers/mail.go`). Moving a message into or out of Junk in a
+mail client, or setting `$Junk` or `$NotJunk`, trains nothing; IMAP only
+advertises the Junk folder (`internal/imap/backend.go`). Most users report
+spam from a mail client, so most reports are lost.
+
+**Acceptance Criteria:**
+- [ ] An IMAP MOVE, or COPY then expunge, of a message into the user's Junk
+      folder trains it as spam; out of Junk into any folder other than Trash
+      trains it as not spam. Setting `$Junk` or `$NotJunk` with STORE does
+      the same.
+- [ ] Training goes through the same single Bayes command as the web path,
+      under the same per-user rate limit, and a message is trained at most
+      once per direction: a client that both moves and flags it, or a web
+      action followed by a client action, does not count it twice.
+- [ ] A shared folder, or a message the user cannot read, is never trained
+      into anyone's filter; training is always the acting user's own.
+- [ ] Optional, off by default: with rspamd configured, the same reports are
+      sent to its learn endpoints. A failure there is logged and does not
+      fail the IMAP command.
+- [ ] Tests for each path (move, copy and expunge, flags, rate limit,
+      double report, shared folder), and `docs/` says how to report spam
+      from a mail client.
 
 ### Phase C: Compatibility and stability promises
 
