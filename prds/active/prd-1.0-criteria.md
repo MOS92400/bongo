@@ -728,3 +728,13 @@ Not planned:
   imported locally, never on shared machines) and scope the changes from
   what goes wrong: what was typed, what was expected, result order, filters
   and where the search box sits.
+- (v0.19 load test) Stopping the server with 616,000 envelopes in
+  spool/incoming/ left orphan-gc running past the 30 s shutdown grace, so the
+  stores were left open, no clean-shutdown marker was written and the next
+  start rebuilt every derived index. The orphan sweep should check its
+  context while walking the spool and the blob store.
+- (v0.19 load test) Measure the Raft leader's delivery ceiling on one node:
+  fixed-rate runs at pipeline.workers 5, 10 and 20 with
+  bongo_pipeline_incoming, bongo_raft_apply_seconds and the Pebble fsync
+  figures. If more workers do not deliver more, the limit is the commit path
+  (see the US-P6 items above).
