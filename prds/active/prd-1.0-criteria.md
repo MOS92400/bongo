@@ -723,3 +723,8 @@ Not planned:
 - (v0.19 CI) `TestSplitParamsLinear` (internal/attpolicy) failed twice in CI
   on one timing sample (9.6x for 4x the input); time each size several times
   and compare the best runs.
+- (operator 2026-12-04) Web mail search is not intuitive to use. Review it
+  with a real mailbox of many thousands of messages (the operator's own,
+  imported locally, never on shared machines) and scope the changes from
+  what goes wrong: what was typed, what was expected, result order, filters
+  and where the search box sits.
