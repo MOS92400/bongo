@@ -410,9 +410,13 @@ spam from a mail client, so most reports are lost.
 - [ ] Optional, off by default: with rspamd configured, the same reports are
       sent to its learn endpoints. A failure there is logged and does not
       fail the IMAP command.
+- [ ] The open message in the web UI has a "Spam" button in its toolbar
+      ("Not spam" when the message is in Junk), using the existing
+      `POST /mail/{mailbox}/{uid}/spam` and `/not-spam` routes. Today the
+      action is only in the list's right-click menu and the bulk toolbar.
 - [ ] Tests for each path (move, copy and expunge, flags, rate limit,
-      double report, shared folder), and `docs/` says how to report spam
-      from a mail client.
+      double report, shared folder, the message toolbar button), and
+      `docs/` says how to report spam from a mail client and the web.
 
 ### Phase C: Compatibility and stability promises
 
