@@ -738,3 +738,66 @@ Not planned:
   bongo_pipeline_incoming, bongo_raft_apply_seconds and the Pebble fsync
   figures. If more workers do not deliver more, the limit is the commit path
   (see the US-P6 items above).
+- (v0.19 load test, 7.6) A full rebuild grows the search index: 2.38 to
+  3.55 GB at 75,000 messages (+49%), 4.54 to 11.17 GB at 300,000 (+146%).
+  Each user directory keeps several overlapping .zap segments after the
+  rebuild. A server near its disk limit can fill the disk after an unclean
+  stop. Merge after the rebuild, or write each user's index in one pass.
+- (v0.19 load test, 7.6, 7.8) A rebuild keeps every listener closed: 16
+  minutes at 10,000 accounts, 61 minutes at 300,000 messages. Open the mail
+  listeners first and rebuild in the background, or rebuild per user on
+  first use.
+- (v0.19 load test, 7.6) 4 KB messages take 8 KB on disk (1.24 GB of raw
+  mail in 2.14 GB of blobs at 300,000 messages). See decision 14; record
+  the figure in docs/storage.md.
+- (v0.19 load test, 7.6) The bulk loader holds a user's search documents
+  until the user is done, so memory grows with workers x messages per user:
+  16 workers at 300 messages per user ran a 4 GB server out of memory. Bound
+  it by bytes, not by user. Test tool only.
+- (v0.19 load test, 7.8) The address index migration runs on every start,
+  before the web listener, and took 44 s: web, CalDAV, CardDAV and /metrics
+  come back about 45 s after mail. Run it once behind a marker, or in the
+  background.
+- (v0.19 load test, 7.8) At 0 bytes free, 150 IMAP flag changes still went
+  through: the storage-low gate does not cover metadata writes (open since
+  November). Pebble also logged one background error writing an .sst.
+- (v0.19 load test, 7.8) Mail queued while the relay is down waits out its
+  own retry timer after the relay returns (about 30 minutes in the test).
+  Retry the queue for a destination once a delivery to it succeeds (open
+  since November).
+- (v0.19 load test, 7.4) Logins are limited to about 16 to 17 a second on 2
+  vCPU (TLS handshake and bcrypt). Above that about 12,000 connections wait
+  in the kernel's accept queue, clients time out after 30 s and reconnect,
+  and the server spends handshakes on dead connections. Limit concurrent
+  handshakes and logins, refuse early beyond the limit, and drop connections
+  that timed out before handshaking them. The open-connections metric counts
+  a connection only once its handshake starts, so it cannot see the queue.
+- (v0.19 load test, 7.5) At 10,000 accounts, counting the messages in an
+  inbox of 7,000 or more took up to 25 s (a full scan), which probably caused
+  most of the 89 "NO" replies to flag changes. Keep a per-mailbox count.
+- (v0.19 load test, 7.5) Two CalDAV writes answered 500 with the CPU
+  saturated at 10,000 accounts; find which timeout fired.
+- (v0.19 load test, 7.7) Over the 24-hour soak, resident memory rose from
+  about 390 MB to 1.35 GB and stayed at 1.1 GB after the load stopped, while
+  the Go heap stayed at 250 to 300 MB. At a constant 3 messages a second,
+  CPU rose from about 91% to 120% (of 200%) as the data grew. Run a longer
+  soak to tell cache growth from a leak, and profile where the growing CPU
+  goes.
+- (v0.19 load test) loadgen probe: it does not reconnect after a server
+  restart, and it counts a message that arrives after its timeout as lost.
+  Reconnect, and report late and lost separately.
+- (v0.19 load test) report-compare: report the fsync bucket-edge figure for
+  information only, give byte figures an absolute floor, and measure the
+  search index after a final merge; then rerun the US-P1 agreement check on a
+  dedicated-vCPU machine (ccx13).
+- (v0.19 CI) Flaky tests seen in CI on 14 December 2026, each passing on
+  rerun: `TestPebbleMetricsAreOptIn` (internal/store, fsync count 9 to 10),
+  `TestUpdateCheckDevRoleStartsNoWorker` (internal/agent, agent not ready in
+  30 s), `TestBulkLoadMatchesSMTPStore` (scripts/loadgen, port already in
+  use), and `TestSplitParamsLinear` (above).
+- (v0.19 CI) `runWiringAgent` (internal/agent/wiring_helpers_test.go) hangs
+  until the 20-minute package timeout when the agent exits before it is
+  ready: `waitAgentReady` reads the error from `done`, and the cleanup then
+  waits on `done` for a value that never comes. Seen with
+  `TestRequireAppPasswordsOnRealDAVRoutes`. Do not wait in the cleanup once
+  the error was read.
