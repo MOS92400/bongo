@@ -1,5 +1,7 @@
 # Load test results: first VPS series
 
+The second series, on v0.19, is in `docs/design/load-test-results-v0.19.md`.
+
 The first run of the load test (`docs/load-testing.md`, PRD
 `prds/active/prd-load-test-v0.15.4.md`) on rented machines, 2026-11-08 to
 2026-11-13. It records what each stage measured, the limit it found and the

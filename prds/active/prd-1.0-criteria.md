@@ -69,7 +69,7 @@ therefore start with measurement (US-S1, US-P1) and set targets from it.
 | F | Certificates for users and S/MIME | US-016, US-017 (v0.17 PRD) | v0.18 |
 | S | Storage efficiency | US-S1 to US-S6 | v0.19 |
 | P | Performance | US-P1 to US-P6 | v0.19 and v0.20 |
-| R | Reliability on one node | US-R1 to US-R3 | v0.20 |
+| R | Reliability on one node | US-R1 to US-R4 | v0.20 |
 | C | Compatibility and stability promises | US-C1 to US-C3 | v0.21 (1.0 release candidate) |
 | Q | Release quality | US-Q1 to US-Q4 | v0.21 then 1.0.0 |
 
@@ -386,6 +386,38 @@ temporary-failure path").
       attachment policy; registration-listener connection cap and log rate
       limit.
 
+#### US-R4: Spam reports from mail clients train the filter
+**Size:** M. **Source:** operator, 2026-12-04.
+
+Only the web UI's "Mark as spam" and "Not spam" train the per-user Bayes
+filter today (`MarkSpam` and `MarkNotSpam` in
+`internal/web/handlers/mail.go`). Moving a message into or out of Junk in a
+mail client, or setting `$Junk` or `$NotJunk`, trains nothing; IMAP only
+advertises the Junk folder (`internal/imap/backend.go`). Most users report
+spam from a mail client, so most reports are lost.
+
+**Acceptance Criteria:**
+- [ ] An IMAP MOVE, or COPY then expunge, of a message into the user's Junk
+      folder trains it as spam; out of Junk into any folder other than Trash
+      trains it as not spam. Setting `$Junk` or `$NotJunk` with STORE does
+      the same.
+- [ ] Training goes through the same single Bayes command as the web path,
+      under the same per-user rate limit, and a message is trained at most
+      once per direction: a client that both moves and flags it, or a web
+      action followed by a client action, does not count it twice.
+- [ ] A shared folder, or a message the user cannot read, is never trained
+      into anyone's filter; training is always the acting user's own.
+- [ ] Optional, off by default: with rspamd configured, the same reports are
+      sent to its learn endpoints. A failure there is logged and does not
+      fail the IMAP command.
+- [ ] The open message in the web UI has a "Spam" button in its toolbar
+      ("Not spam" when the message is in Junk), using the existing
+      `POST /mail/{mailbox}/{uid}/spam` and `/not-spam` routes. Today the
+      action is only in the list's right-click menu and the bulk toolbar.
+- [ ] Tests for each path (move, copy and expunge, flags, rate limit,
+      double report, shared folder, the message toolbar button), and
+      `docs/` says how to report spam from a mail client and the web.
+
 ### Phase C: Compatibility and stability promises
 
 #### US-C1: The 1.x compatibility policy is written down
@@ -691,3 +723,81 @@ Not planned:
 - (v0.19 CI) `TestSplitParamsLinear` (internal/attpolicy) failed twice in CI
   on one timing sample (9.6x for 4x the input); time each size several times
   and compare the best runs.
+- (operator 2026-12-04) Web mail search is not intuitive to use. Review it
+  with a real mailbox of many thousands of messages (the operator's own,
+  imported locally, never on shared machines) and scope the changes from
+  what goes wrong: what was typed, what was expected, result order, filters
+  and where the search box sits.
+- (v0.19 load test) Stopping the server with 616,000 envelopes in
+  spool/incoming/ left orphan-gc running past the 30 s shutdown grace, so the
+  stores were left open, no clean-shutdown marker was written and the next
+  start rebuilt every derived index. The orphan sweep should check its
+  context while walking the spool and the blob store.
+- (v0.19 load test) Measure the Raft leader's delivery ceiling on one node:
+  fixed-rate runs at pipeline.workers 5, 10 and 20 with
+  bongo_pipeline_incoming, bongo_raft_apply_seconds and the Pebble fsync
+  figures. If more workers do not deliver more, the limit is the commit path
+  (see the US-P6 items above).
+- (v0.19 load test, 7.6) A full rebuild grows the search index: 2.38 to
+  3.55 GB at 75,000 messages (+49%), 4.54 to 11.17 GB at 300,000 (+146%).
+  Each user directory keeps several overlapping .zap segments after the
+  rebuild. A server near its disk limit can fill the disk after an unclean
+  stop. Merge after the rebuild, or write each user's index in one pass.
+- (v0.19 load test, 7.6, 7.8) A rebuild keeps every listener closed: 16
+  minutes at 10,000 accounts, 61 minutes at 300,000 messages. Open the mail
+  listeners first and rebuild in the background, or rebuild per user on
+  first use.
+- (v0.19 load test, 7.6) 4 KB messages take 8 KB on disk (1.24 GB of raw
+  mail in 2.14 GB of blobs at 300,000 messages). See decision 14; record
+  the figure in docs/storage.md.
+- (v0.19 load test, 7.6) The bulk loader holds a user's search documents
+  until the user is done, so memory grows with workers x messages per user:
+  16 workers at 300 messages per user ran a 4 GB server out of memory. Bound
+  it by bytes, not by user. Test tool only.
+- (v0.19 load test, 7.8) The address index migration runs on every start,
+  before the web listener, and took 44 s: web, CalDAV, CardDAV and /metrics
+  come back about 45 s after mail. Run it once behind a marker, or in the
+  background.
+- (v0.19 load test, 7.8) At 0 bytes free, 150 IMAP flag changes still went
+  through: the storage-low gate does not cover metadata writes (open since
+  November). Pebble also logged one background error writing an .sst.
+- (v0.19 load test, 7.8) Mail queued while the relay is down waits out its
+  own retry timer after the relay returns (about 30 minutes in the test).
+  Retry the queue for a destination once a delivery to it succeeds (open
+  since November).
+- (v0.19 load test, 7.4) Logins are limited to about 16 to 17 a second on 2
+  vCPU (TLS handshake and bcrypt). Above that about 12,000 connections wait
+  in the kernel's accept queue, clients time out after 30 s and reconnect,
+  and the server spends handshakes on dead connections. Limit concurrent
+  handshakes and logins, refuse early beyond the limit, and drop connections
+  that timed out before handshaking them. The open-connections metric counts
+  a connection only once its handshake starts, so it cannot see the queue.
+- (v0.19 load test, 7.5) At 10,000 accounts, counting the messages in an
+  inbox of 7,000 or more took up to 25 s (a full scan), which probably caused
+  most of the 89 "NO" replies to flag changes. Keep a per-mailbox count.
+- (v0.19 load test, 7.5) Two CalDAV writes answered 500 with the CPU
+  saturated at 10,000 accounts; find which timeout fired.
+- (v0.19 load test, 7.7) Over the 24-hour soak, resident memory rose from
+  about 390 MB to 1.35 GB and stayed at 1.1 GB after the load stopped, while
+  the Go heap stayed at 250 to 300 MB. At a constant 3 messages a second,
+  CPU rose from about 91% to 120% (of 200%) as the data grew. Run a longer
+  soak to tell cache growth from a leak, and profile where the growing CPU
+  goes.
+- (v0.19 load test) loadgen probe: it does not reconnect after a server
+  restart, and it counts a message that arrives after its timeout as lost.
+  Reconnect, and report late and lost separately.
+- (v0.19 load test) report-compare: report the fsync bucket-edge figure for
+  information only, give byte figures an absolute floor, and measure the
+  search index after a final merge; then rerun the US-P1 agreement check on a
+  dedicated-vCPU machine (ccx13).
+- (v0.19 CI) Flaky tests seen in CI on 14 December 2026, each passing on
+  rerun: `TestPebbleMetricsAreOptIn` (internal/store, fsync count 9 to 10),
+  `TestUpdateCheckDevRoleStartsNoWorker` (internal/agent, agent not ready in
+  30 s), `TestBulkLoadMatchesSMTPStore` (scripts/loadgen, port already in
+  use), and `TestSplitParamsLinear` (above).
+- (v0.19 CI) `runWiringAgent` (internal/agent/wiring_helpers_test.go) hangs
+  until the 20-minute package timeout when the agent exits before it is
+  ready: `waitAgentReady` reads the error from `done`, and the cleanup then
+  waits on `done` for a value that never comes. Seen with
+  `TestRequireAppPasswordsOnRealDAVRoutes`. Do not wait in the cleanup once
+  the error was read.
