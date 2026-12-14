@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/a-h/templ"
 
@@ -71,6 +72,14 @@ func (h *PreferencesHandler) SaveSettings(w http.ResponseWriter, r *http.Request
 
 	prefs := h.prefs.Get(userID)
 
+	// The settings page posts the whole form, marked with settings_form. The
+	// theme, layout and density controls elsewhere post one field each
+	// (bongo-components.js). Every field is applied only when it was sent, and
+	// fields whose absence means "off" or "cleared" (the checkboxes and the
+	// forward address) only with the whole form, so a one-field save cannot
+	// reset the rest.
+	full := r.Form.Has("settings_form")
+
 	// Theme.
 	switch r.FormValue("theme") {
 	case "auto":
@@ -134,7 +143,13 @@ func (h *PreferencesHandler) SaveSettings(w http.ResponseWriter, r *http.Request
 	} else if sig := r.FormValue("signature"); sig != "" {
 		prefs.Signature = sig
 	}
-	prefs.Timezone = r.FormValue("timezone")
+	// Time zone: only a name that loads is stored; anything else, or no field,
+	// leaves the stored zone unchanged.
+	if tz := r.FormValue("timezone"); tz != "" && tz != "Local" {
+		if _, err := time.LoadLocation(tz); err == nil {
+			prefs.Timezone = tz
+		}
+	}
 
 	// Locale: stored as the offered code it matches; an unknown value leaves
 	// the stored one unchanged.
@@ -149,14 +164,16 @@ func (h *PreferencesHandler) SaveSettings(w http.ResponseWriter, r *http.Request
 	}
 
 	// Infinite scroll: checkbox sends "1" when checked, absent when unchecked.
-	prefs.InfiniteScroll = r.FormValue("infinite_scroll") == "1"
+	if full {
+		prefs.InfiniteScroll = r.FormValue("infinite_scroll") == "1"
+	}
 
 	flash := []flashKey{flashSettingsSaved}
 	// With forwarding switched off the section is not shown, so the form carries
 	// no forward fields: keep the stored address and copy flag as they are. When
 	// the session state could not be read the switch is unknown, so fail closed
 	// the same way.
-	if !middleware.FeatureDisabled(r.Context(), store.FeatureForwarding) && !middleware.SessionStateUnavailable(r.Context()) {
+	if full && !middleware.FeatureDisabled(r.Context(), store.FeatureForwarding) && !middleware.SessionStateUnavailable(r.Context()) {
 		// Forwarding.
 		fwdAddr := strings.TrimSpace(r.FormValue("forward_address"))
 		if fwdAddr != "" {
