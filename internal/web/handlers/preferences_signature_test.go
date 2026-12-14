@@ -54,6 +54,7 @@ func (e *prefsTestEnv) doSettingsPost(t *testing.T, userID, email string, form u
 // baseSettingsForm returns a minimal valid settings form (no signature fields).
 func baseSettingsForm() url.Values {
 	return url.Values{
+		"settings_form":     {"1"},
 		"theme":             {"auto"},
 		"layout_mode":       {"list"},
 		"density":           {"comfortable"},

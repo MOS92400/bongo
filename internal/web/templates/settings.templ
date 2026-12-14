@@ -43,6 +43,7 @@ templ SettingsPage(prefs *bongov1.UserPreferences, email string, flash string, f
 						}
 					</div>
 					<form method="post" action="/settings">
+						<input type="hidden" name="settings_form" value="1"/>
 						<!-- Appearance -->
 						<div class="settings-section" id="settings-panel-appearance" role="tabpanel" aria-labelledby="settings-tab-appearance" x-bind:hidden="activeTab !== 0">
 							<h2 class="settings-section-title">{ t(ctx, "settings.appearance") }</h2>

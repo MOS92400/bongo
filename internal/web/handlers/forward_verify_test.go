@@ -85,7 +85,7 @@ func (e *fwdEnv) saveForward(userID, email, target string) *httptest.ResponseRec
 	return e.post(e.prefH.SaveSettings, userID, email, url.Values{
 		"theme": {"auto"}, "layout_mode": {"list"}, "density": {"comfortable"},
 		"messages_per_page": {"25"}, "default_reply": {"sender"}, "timezone": {"UTC"}, "locale": {"en"},
-		"forward_address": {target}, "forward_keep_copy": {"1"},
+		"forward_address": {target}, "forward_keep_copy": {"1"}, "settings_form": {"1"},
 	})
 }
 
