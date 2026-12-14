@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -236,26 +237,14 @@ func TestReconfirmSweep(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			survivors, spared := reconfirmSweep(tt.toDelete, tt.fresh)
-			if !slicesEqual(survivors, tt.wantSurvivors) {
+			if !slices.Equal(survivors, tt.wantSurvivors) {
 				t.Errorf("survivors = %v, want %v", survivors, tt.wantSurvivors)
 			}
-			if !slicesEqual(spared, tt.wantSpared) {
+			if !slices.Equal(spared, tt.wantSpared) {
 				t.Errorf("spared = %v, want %v", spared, tt.wantSpared)
 			}
 		})
 	}
-}
-
-func slicesEqual(a, b []string) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i] != b[i] {
-			return false
-		}
-	}
-	return true
 }
 
 // TestRevalidateSweepCandidatesSparesNewlyReferencedBlob is the direct

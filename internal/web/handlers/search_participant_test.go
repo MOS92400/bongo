@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -43,7 +44,7 @@ func TestSearchParticipantAcrossFoldersExceptTrashAndJunk(t *testing.T) {
 		t.Fatalf("status = %d: %s", code, body)
 	}
 	want := []string{"subj-proj", "subj-draft", "subj-sent", "subj-in"}
-	if got := subjectsInOrder(body); !equalStrings(got, want) {
+	if got := subjectsInOrder(body); !slices.Equal(got, want) {
 		t.Errorf("subjects = %v, want %v", got, want)
 	}
 }
@@ -56,7 +57,7 @@ func TestSearchParticipantSeveralAddressesOR(t *testing.T) {
 	f.deliver(seedMsg{mailbox: "INBOX", guid: "both", from: "a@x.test", to: []string{"b+tag@x.test"}, at: 300})
 	f.deliver(seedMsg{mailbox: "INBOX", guid: "c", from: "c@x.test", to: me, at: 400})
 	_, body := f.get(participantPath("A@x.test", "b+tag@x.test"), "", false)
-	if got, want := subjectsInOrder(body), []string{"subj-both", "subj-b", "subj-a"}; !equalStrings(got, want) {
+	if got, want := subjectsInOrder(body), []string{"subj-both", "subj-b", "subj-a"}; !slices.Equal(got, want) {
 		t.Errorf("subjects = %v, want %v (one row for the message carrying both)", got, want)
 	}
 }
@@ -71,7 +72,7 @@ func TestSearchParticipantGroupsByThread(t *testing.T) {
 	f.deliver(seedMsg{mailbox: "INBOX", guid: "r2", from: ann, to: me, at: 300, messageID: "<r2@x>", inReplyTo: "<root@x>"})
 	f.deliver(seedMsg{mailbox: "INBOX", guid: "solo", from: ann, to: me, at: 150, messageID: "<solo@x>"})
 	_, body := f.get(participantPath(ann), "", false)
-	if got, want := subjectsInOrder(body), []string{"subj-r2", "subj-solo"}; !equalStrings(got, want) {
+	if got, want := subjectsInOrder(body), []string{"subj-r2", "subj-solo"}; !slices.Equal(got, want) {
 		t.Errorf("subjects = %v, want one row for the three-message thread and one for the single message: %v", got, want)
 	}
 }
@@ -95,7 +96,7 @@ func TestSearchParticipantOnlyOwnMail(t *testing.T) {
 	}
 	for user, want := range map[string]string{"user1": "subj-mine", "user2": "subj-bobs"} {
 		_, body := f.get(participantPath(ann), user, false)
-		if got := subjectsInOrder(body); !equalStrings(got, []string{want}) {
+		if got := subjectsInOrder(body); !slices.Equal(got, []string{want}) {
 			t.Errorf("%s sees %v, want only %s", user, got, want)
 		}
 	}
@@ -113,7 +114,7 @@ func TestSearchParticipantExpungedNotListed(t *testing.T) {
 		t.Fatalf("index rows = %v, want both: the test would pass vacuously", g)
 	}
 	_, body := f.get(participantPath(ann), "", false)
-	if got := subjectsInOrder(body); !equalStrings(got, []string{"subj-keep"}) {
+	if got := subjectsInOrder(body); !slices.Equal(got, []string{"subj-keep"}) {
 		t.Errorf("subjects = %v, want only subj-keep (the index row outlives the expunge)", got)
 	}
 }
@@ -146,7 +147,7 @@ func TestSearchParticipantIgnoresQ(t *testing.T) {
 	f := newViewFixture(t)
 	f.deliver(seedMsg{mailbox: "INBOX", guid: "a", from: "ann@x.test", to: []string{"user1@example.com"}, at: 100})
 	_, body := f.get(participantPath("ann@x.test")+"&q=nothing-matches-this", "", false)
-	if got := subjectsInOrder(body); !equalStrings(got, []string{"subj-a"}) {
+	if got := subjectsInOrder(body); !slices.Equal(got, []string{"subj-a"}) {
 		t.Errorf("subjects = %v, q must be ignored", got)
 	}
 }

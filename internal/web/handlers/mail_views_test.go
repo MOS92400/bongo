@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -224,18 +225,6 @@ func subjectsInOrder(body string) []string {
 	return out
 }
 
-func equalStrings(a, b []string) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i] != b[i] {
-			return false
-		}
-	}
-	return true
-}
-
 func seedViewMail(f *viewFixture) {
 	me := []string{"Me <user1@example.com>"}
 	other := []string{"someone@else.test"}
@@ -273,7 +262,7 @@ func TestHeaderViewsListFromRealFoldersNewestFirst(t *testing.T) {
 				if code != http.StatusOK {
 					t.Fatalf("status = %d: %s", code, body)
 				}
-				if got := subjectsInOrder(body); !equalStrings(got, tt.want) {
+				if got := subjectsInOrder(body); !slices.Equal(got, tt.want) {
 					t.Errorf("htmx=%v subjects = %v, want %v", htmx, got, tt.want)
 				}
 			}
@@ -291,7 +280,7 @@ func TestHeaderViewsExcludeSentAndDrafts(t *testing.T) {
 	f.deliver(seedMsg{mailbox: "Drafts", guid: "draft", to: me, at: 300, listID: "<l.example.org>"})
 	for _, path := range []string{"/mail/view/to-me", "/mail/view/lists/l.example.org"} {
 		_, body := f.get(path, "", false)
-		if got := subjectsInOrder(body); !equalStrings(got, []string{"subj-in"}) {
+		if got := subjectsInOrder(body); !slices.Equal(got, []string{"subj-in"}) {
 			t.Errorf("%s lists %v, want only subj-in", path, got)
 		}
 	}
@@ -311,7 +300,7 @@ func TestFromContactsFollowsContactsWithoutReindex(t *testing.T) {
 	// Nothing re-indexed: the same SQLite rows now match. Junk, Trash, Sent and
 	// Drafts mail from the same contact stays out.
 	_, body = f.get("/mail/view/from-contacts", "", false)
-	if got := subjectsInOrder(body); !equalStrings(got, []string{"subj-L1"}) {
+	if got := subjectsInOrder(body); !slices.Equal(got, []string{"subj-L1"}) {
 		t.Fatalf("after adding the contact the view shows %v, want [subj-L1]", got)
 	}
 	// Another user's contact book does not widen this one.
@@ -319,7 +308,7 @@ func TestFromContactsFollowsContactsWithoutReindex(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, body = f.get("/mail/view/from-contacts", "", false)
-	if got := subjectsInOrder(body); !equalStrings(got, []string{"subj-L1"}) {
+	if got := subjectsInOrder(body); !slices.Equal(got, []string{"subj-L1"}) {
 		t.Fatalf("user2's contact changed user1's view: %v", got)
 	}
 }
@@ -341,7 +330,7 @@ func TestHeaderViewPaginatesLikeAMailbox(t *testing.T) {
 				t.Errorf("page 1 has no pagination to page 2")
 			}
 			_, p2 := f.get(path+"?page=2", "", false)
-			if got := subjectsInOrder(p2); !equalStrings(got, []string{"subj-p04", "subj-p03", "subj-p02", "subj-p01", "subj-p00"}) {
+			if got := subjectsInOrder(p2); !slices.Equal(got, []string{"subj-p04", "subj-p03", "subj-p02", "subj-p01", "subj-p00"}) {
 				t.Fatalf("page 2 = %v", got)
 			}
 		})
@@ -406,7 +395,7 @@ func TestFoldersNamedLikeViewsAreOrdinaryFolders(t *testing.T) {
 			if code != http.StatusOK {
 				t.Fatalf("status = %d", code)
 			}
-			if got := subjectsInOrder(body); !equalStrings(got, tt.want) {
+			if got := subjectsInOrder(body); !slices.Equal(got, tt.want) {
 				t.Errorf("subjects = %v, want %v", got, tt.want)
 			}
 		})
@@ -525,7 +514,7 @@ func TestHeaderViewsAreIsolatedBetweenUsers(t *testing.T) {
 	// The shared list: each user sees their own copy only.
 	for user, want := range map[string]string{"user1": "subj-u1a", "user2": "subj-u2a"} {
 		_, body := f.get("/mail/view/lists/shared.example.org", user, false)
-		if got := subjectsInOrder(body); !equalStrings(got, []string{want}) {
+		if got := subjectsInOrder(body); !slices.Equal(got, []string{want}) {
 			t.Errorf("%s sees %v on the shared list, want [%s]", user, got, want)
 		}
 	}
@@ -543,7 +532,7 @@ func TestHeaderViewsAreIsolatedBetweenUsers(t *testing.T) {
 		t.Errorf("user2 reads user1's list: %v", got)
 	}
 	_, body = f.get("/mail/view/to-me", "user2", false)
-	if got := subjectsInOrder(body); !equalStrings(got, []string{"subj-u2a"}) {
+	if got := subjectsInOrder(body); !slices.Equal(got, []string{"subj-u2a"}) {
 		t.Errorf("user2 to-me = %v", got)
 	}
 
@@ -627,7 +616,7 @@ func TestHeaderViewActionsActOnTheRealMailbox(t *testing.T) {
 	if _, err := f.mailboxes.GetMessage("user1", "Projects", 1); err != nil {
 		t.Errorf("the Projects message went with it: %v", err)
 	}
-	if _, body := f.get("/mail/view/to-me", "", false); !equalStrings(subjectsInOrder(body), []string{"subj-Y"}) {
+	if _, body := f.get("/mail/view/to-me", "", false); !slices.Equal(subjectsInOrder(body), []string{"subj-Y"}) {
 		t.Errorf("view after delete = %v", subjectsInOrder(body))
 	}
 
