@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 
@@ -50,7 +51,7 @@ func TestToMeUnreadFilter(t *testing.T) {
 			if code != http.StatusOK {
 				t.Fatalf("status %d", code)
 			}
-			if got := subjectsInOrder(body); !equalStrings(got, tc.want) {
+			if got := subjectsInOrder(body); !slices.Equal(got, tc.want) {
 				t.Errorf("subjects = %v, want %v", got, tc.want)
 			}
 		})
@@ -91,7 +92,7 @@ func TestToMeUnreadSurvivesPagination(t *testing.T) {
 	t.Run("page 2 and pagination links", func(t *testing.T) {
 		f := setup(t, false)
 		_, body := f.get("/mail/view/to-me?unread=1&page=2", "", false)
-		if got := subjectsInOrder(body); !equalStrings(got, []string{"subj-U2", "subj-U3"}) {
+		if got := subjectsInOrder(body); !slices.Equal(got, []string{"subj-U2", "subj-U3"}) {
 			t.Errorf("page 2 = %v", got)
 		}
 		noRead(t, body)
@@ -118,7 +119,7 @@ func TestToMeUnreadSurvivesPagination(t *testing.T) {
 		}
 		_, part := f.get(attr, "", true)
 		noRead(t, part)
-		if got := subjectsInOrder(part); !equalStrings(got, []string{"subj-U2", "subj-U3"}) {
+		if got := subjectsInOrder(part); !slices.Equal(got, []string{"subj-U2", "subj-U3"}) {
 			t.Errorf("partial = %v", got)
 		}
 		if !strings.Contains(strings.ReplaceAll(part, "&amp;", "&"), "unread=1&page=3&partial=1") {
