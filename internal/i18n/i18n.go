@@ -38,7 +38,7 @@ var availableLocales = []LocaleInfo{
 	{Code: "fr", Name: "Français"},
 	{Code: "de", Name: "Deutsch"},
 	{Code: "es", Name: "Español"},
-	{Code: "pt-BR", Name: "Português (Brasil)", Beta: true},
+	{Code: "pt-BR", Name: "Português (Brasil)"},
 }
 
 // fileName returns the catalogue file of a locale code: the code with "-"

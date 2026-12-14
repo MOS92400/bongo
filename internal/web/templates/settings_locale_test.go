@@ -31,7 +31,7 @@ func localeOptions(t *testing.T, page string) [][3]string {
 }
 
 // The language selector lists every offered locale in AvailableLocales order,
-// labels pt-BR with the beta marker in the viewer's language, and selects
+// labels a beta locale with the marker in the viewer's language, and selects
 // the stored preference as the middleware resolves it.
 func TestSettingsLanguageSelector(t *testing.T) {
 	tests := []struct {
@@ -39,15 +39,14 @@ func TestSettingsLanguageSelector(t *testing.T) {
 		viewer       string
 		stored       string
 		wantSelected string
-		wantPTLabel  string
 	}{
-		{"empty preference selects english", "en", "", "en", "Português (Brasil) (beta)"},
-		{"french viewer", "fr", "fr", "fr", "Português (Brasil) (bêta)"},
-		{"german viewer", "de", "de", "de", "Português (Brasil) (Beta)"},
-		{"spanish viewer", "es", "es", "es", "Português (Brasil) (beta)"},
-		{"brazilian viewer", "pt-BR", "pt-BR", "pt-BR", "Português (Brasil) (beta)"},
-		{"lower-case stored tag", "pt-BR", "pt-br", "pt-BR", "Português (Brasil) (beta)"},
-		{"unoffered stored value selects english", "en", "nl", "en", "Português (Brasil) (beta)"},
+		{"empty preference selects english", "en", "", "en"},
+		{"french viewer", "fr", "fr", "fr"},
+		{"german viewer", "de", "de", "de"},
+		{"spanish viewer", "es", "es", "es"},
+		{"brazilian viewer", "pt-BR", "pt-BR", "pt-BR"},
+		{"lower-case stored tag", "pt-BR", "pt-br", "pt-BR"},
+		{"unoffered stored value selects english", "en", "nl", "en"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -71,8 +70,8 @@ func TestSettingsLanguageSelector(t *testing.T) {
 					t.Errorf("option %d value = %q, want %q", i, o[0], l.Code)
 				}
 				want := l.Name
-				if l.Code == "pt-BR" {
-					want = tc.wantPTLabel
+				if l.Beta {
+					want = l.Name + " (" + i18n.NewI18n("en").T(tc.viewer, "settings.languageBeta") + ")"
 				}
 				if o[2] != want {
 					t.Errorf("option %s label = %q, want %q", l.Code, o[2], want)
