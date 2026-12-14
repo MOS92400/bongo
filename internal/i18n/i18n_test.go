@@ -124,7 +124,7 @@ func TestAvailableLocales(t *testing.T) {
 		{Code: "fr", Name: "Français"},
 		{Code: "de", Name: "Deutsch"},
 		{Code: "es", Name: "Español"},
-		{Code: "pt-BR", Name: "Português (Brasil)", Beta: true},
+		{Code: "pt-BR", Name: "Português (Brasil)"},
 	}
 	if got := AvailableLocales(); !slices.Equal(got, want) {
 		t.Fatalf("AvailableLocales() = %+v, want %+v", got, want)
