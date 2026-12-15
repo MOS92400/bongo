@@ -449,8 +449,10 @@ func TestEvaluateHeaderCostBounded(t *testing.T) {
 // quadratic: a million segments took many seconds.
 func TestSplitParamsLinear(t *testing.T) {
 	// Compare growth instead of a wall-clock bound, which a loaded CI
-	// runner with -race and -cover breaks: four times the input costs about
-	// four times as long when linear, sixteen when quadratic.
+	// runner with -race and -cover breaks: eight times the input costs about
+	// eight times as long when linear, sixty-four when quadratic. A 4x step
+	// with a 9x bound left too little room: GC on a loaded runner measured
+	// 9.6x and 10.1x for linear code.
 	elapsed := func(n int) time.Duration {
 		v := "inline" + strings.Repeat(";x", n) + "; filename=\"a.exe\""
 		best := time.Duration(1 << 62)
@@ -466,12 +468,12 @@ func TestSplitParamsLinear(t *testing.T) {
 		}
 		return best
 	}
-	small, large := elapsed(50_000), elapsed(200_000)
+	small, large := elapsed(25_000), elapsed(200_000)
 	if small < time.Millisecond {
 		small = time.Millisecond
 	}
-	if ratio := float64(large) / float64(small); ratio > 9 {
-		t.Fatalf("splitParams grew %.1fx for 4x the input (%s, %s): not linear", ratio, small, large)
+	if ratio := float64(large) / float64(small); ratio > 24 {
+		t.Fatalf("splitParams grew %.1fx for 8x the input (%s, %s): not linear", ratio, small, large)
 	}
 }
 

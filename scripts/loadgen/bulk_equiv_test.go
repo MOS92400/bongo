@@ -48,33 +48,42 @@ func startDevAgent(t *testing.T, domain string) (a *agent.Agent, control, smtpAd
 	cfg.Web.SessionSecret = equivSecret
 	cfg.SMTP.Enabled = true
 	cfg.SMTP.Hostname = "bulk.test"
-	ports := testutil.FreePorts(t, 10)
-	cfg.Web.Port, cfg.SMTP.Port, cfg.SMTP.SubmissionPort = ports[0], ports[1], ports[2]
-	cfg.IMAP.Port, cfg.IMAP.PortTLS = ports[3], ports[4]
-	cfg.POP3.Port, cfg.POP3.PortTLS = ports[5], ports[6]
-	cfg.Cluster.Gossip.Port = ports[7]
-	cfg.Server.ControlAddr = net.JoinHostPort("127.0.0.1", strconv.Itoa(ports[8]))
-	cfg.SMTP.SubmissionsPort = ports[9]
-
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	a, err := agent.NewAgent(cfg, logger)
-	if err != nil {
-		t.Fatalf("NewAgent: %v", err)
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	go func() { done <- a.Run(ctx) }()
-	deadline := time.Now().Add(30 * time.Second)
-	for !a.Ready() {
-		select {
-		case err := <-done:
-			t.Fatalf("agent exited before ready: %v", err)
-		case <-time.After(50 * time.Millisecond):
+
+	// The ports are free when chosen but released before Run binds them, so a
+	// parallel test process can take one in between. A start that loses that
+	// race is retried on fresh ports; any other failure is fatal at once.
+	var cancel context.CancelFunc
+	var done chan error
+	for attempt := 1; ; attempt++ {
+		ports := testutil.FreePorts(t, 10)
+		cfg.Web.Port, cfg.SMTP.Port, cfg.SMTP.SubmissionPort = ports[0], ports[1], ports[2]
+		cfg.IMAP.Port, cfg.IMAP.PortTLS = ports[3], ports[4]
+		cfg.POP3.Port, cfg.POP3.PortTLS = ports[5], ports[6]
+		cfg.Cluster.Gossip.Port = ports[7]
+		cfg.Server.ControlAddr = net.JoinHostPort("127.0.0.1", strconv.Itoa(ports[8]))
+		cfg.SMTP.SubmissionsPort = ports[9]
+
+		var err error
+		a, err = agent.NewAgent(cfg, logger)
+		if err != nil {
+			t.Fatalf("NewAgent: %v", err)
 		}
-		if time.Now().After(deadline) {
-			cancel()
-			t.Fatal("agent not ready in 30s")
+		var ctx context.Context
+		ctx, cancel = context.WithCancel(context.Background())
+		done = make(chan error, 1)
+		go func() { done <- a.Run(ctx) }()
+		runErr := waitDevAgentReady(t, a, done, 30*time.Second)
+		if runErr == nil {
+			break
 		}
+		cancel()
+		// Run's early-return paths skip Shutdown; release what it opened.
+		_ = a.Shutdown()
+		if attempt == 3 || !strings.Contains(runErr.Error(), "address already in use") {
+			t.Fatalf("agent exited before ready: %v", runErr)
+		}
+		t.Logf("start attempt %d lost a port race, retrying on new ports: %v", attempt, runErr)
 	}
 	var once sync.Once
 	stop = func() {
@@ -92,6 +101,27 @@ func startDevAgent(t *testing.T, domain string) (a *agent.Agent, control, smtpAd
 		t.Fatalf("host domain: %v", err)
 	}
 	return a, cfg.Server.ControlAddr, a.SMTP.MXAddr(), net.JoinHostPort("127.0.0.1", strconv.Itoa(cfg.IMAP.Port)), stop
+}
+
+// waitDevAgentReady waits for a to be Ready. It returns Run's error if Run
+// exits first, and fails the test if neither happens within timeout.
+func waitDevAgentReady(t *testing.T, a *agent.Agent, done <-chan error, timeout time.Duration) error {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for !a.Ready() {
+		select {
+		case err := <-done:
+			if err == nil {
+				err = errors.New("Run returned nil before ready")
+			}
+			return err
+		case <-time.After(50 * time.Millisecond):
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("agent not ready in %s", timeout)
+		}
+	}
+	return nil
 }
 
 func TestBulkLoadMatchesSMTPStore(t *testing.T) {

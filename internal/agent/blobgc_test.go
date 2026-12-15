@@ -801,52 +801,8 @@ func blobGCStartAgent(t *testing.T, logger *slog.Logger, seed func(a *Agent), af
 	cfg := config.Defaults()
 	cfg.Server.Role = "dev"
 	cfg.SMTP.Enabled = false
-
-	// The ports are free when chosen but released before Run binds them, so a
-	// parallel test process can take one in between. A start that loses that
-	// race is retried on fresh ports, as sharedStartAgentWith does for the
-	// integration tests; any other failure is fatal at once.
-	const attempts = 3
-	for attempt := 1; ; attempt++ {
-		isolatePorts(t, cfg)
-		if afterPorts != nil {
-			afterPorts(attempt, cfg)
-		}
-		a, err := NewAgent(cfg, logger)
-		if err != nil {
-			t.Fatalf("NewAgent: %v", err)
-		}
-		if seed != nil {
-			seed(a)
-		}
-
-		ctx, cancel := context.WithCancel(context.Background())
-		done := make(chan error, 1)
-		go func() { done <- a.Run(ctx) }()
-
-		runErr, ready := waitAgentReady(a, done, 10*time.Second)
-		if ready {
-			t.Cleanup(func() {
-				cancel()
-				if err := <-done; err != nil {
-					t.Errorf("Run returned error: %v", err)
-				}
-			})
-			return a
-		}
-		cancel()
-		if runErr == nil {
-			// Still running but not ready: wait for Run to stop before failing.
-			runErr = <-done
-			t.Fatalf("agent did not become ready (Run: %v)", runErr)
-		}
-		// Run's early-return paths skip Shutdown; release what it opened.
-		_ = a.Shutdown()
-		if attempt == attempts || !strings.Contains(runErr.Error(), "address already in use") {
-			t.Fatalf("agent Run exited before ready: %v", runErr)
-		}
-		t.Logf("start attempt %d lost a port race, retrying on new ports: %v", attempt, runErr)
-	}
+	isolatePorts(t, cfg)
+	return startTestAgent(t, cfg, logger, seed, afterPorts, 10*time.Second)
 }
 
 // waitAgentReady polls a.Ready until it is true, Run returns on done, or the

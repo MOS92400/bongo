@@ -203,24 +203,10 @@ func TestUpdateCheckDevRoleStartsNoWorker(t *testing.T) {
 	if cfg.UpdateCheckEnabled() {
 		t.Fatal("dev role must not enable the check")
 	}
-	a, err := NewAgent(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	if err != nil {
-		t.Fatalf("NewAgent: %v", err)
-	}
-	runDone := make(chan error, 1)
-	go func() { runDone <- a.Run(context.Background()) }()
-	deadline := time.Now().Add(30 * time.Second)
-	for !a.Ready() && time.Now().Before(deadline) {
-		time.Sleep(20 * time.Millisecond)
-	}
-	if !a.Ready() {
-		t.Fatal("agent not ready")
-	}
+	a := startTestAgent(t, cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, nil, 30*time.Second)
 	if a.updateCheckCancel != nil {
 		t.Error("dev role started the update check")
 	}
-	_ = a.Shutdown()
-	<-runDone
 }
 
 func TestUpdateCheckRequestBody(t *testing.T) {
