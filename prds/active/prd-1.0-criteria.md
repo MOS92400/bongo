@@ -286,8 +286,10 @@ in Phase S its effect on speed, measured by US-P1.
       batched per user (one Bleve batch for many messages), and a full queue
       makes the indexer catch up from Pebble later instead of blocking or
       running inside Apply. Search lag is a metric and visible on `/admin`.
-- [ ] Indexing work is bounded per message (body text capped at a size set
+- [x] Indexing work is bounded per message (body text capped at a size set
       in the story; attachments are not indexed unless they are text).
+      256 KiB (`store.MaxIndexedBodyBytes`), set by the operator on
+      2026-12-15; quoted reply text stays indexed (docs/design/search.md).
 - [ ] On the US-P1 machine, delivery with the index keeping up is at least
       the target set from the baseline (open question 1; first guess: twice
       the v0.17.0 figure).
@@ -298,9 +300,8 @@ in Phase S its effect on speed, measured by US-P1.
 **Status at v0.19.2 (2026-12-15):** partly met. Indexing is batched per
 user, but a full queue makes Apply wait for a slot (`internal/cluster/fsm.go`)
 rather than catching up from Pebble later, and search lag is a backlog gauge
-only, not shown on `/admin`. Body text is capped at 1 MiB
-(`MaxIndexedBodyBytes`); the box is left open until the story records that
-size. Delivery reached about 27 messages/s against about 16 (1.7x, short of
+only, not shown on `/admin`. Body text is capped at 256 KiB
+(box ticked). Delivery reached about 27 messages/s against about 16 (1.7x, short of
 the 2x guess; no target set). The soak found every probe message by search,
 but its index backlog never exceeded 5, so no drained-backlog check yet.
 

@@ -69,6 +69,30 @@ func TestMailIndexContent(t *testing.T) {
 			t.Errorf("body = %d bytes, want at most %d", len(c.Body), MaxIndexedBodyBytes)
 		}
 	})
+
+	// The cap is the 256 KiB the 1.0 plan records; changing it is a decision,
+	// not a tidy-up.
+	t.Run("cap is 256 KiB", func(t *testing.T) {
+		if MaxIndexedBodyBytes != 256*1024 {
+			t.Errorf("MaxIndexedBodyBytes = %d, want %d", MaxIndexedBodyBytes, 256*1024)
+		}
+	})
+
+	// Quoted text in a reply is indexed, so a conversation is found by words
+	// that only survive in a quote (the original deleted, or never received).
+	t.Run("quoted reply text is indexed", func(t *testing.T) {
+		reply, err := bs.Put(plainMessage("Sounds good.\r\n\r\nOn Monday Alice wrote:\r\n> the quarterly zanzibar figures\r\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, err := MailIndexContent(bs, &bongov1.MailMeta{RawMessage: &bongov1.BlobRef{Hash: reply}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(c.Body, "zanzibar") {
+			t.Errorf("body = %q, want the quoted text", c.Body)
+		}
+	})
 }
 
 // BenchmarkMailIndexContent measures the blob read and MIME parse a tag change
