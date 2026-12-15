@@ -317,15 +317,19 @@ but its index backlog never exceeded 5, so no drained-backlog check yet.
       IMAP client opening several connections pays bcrypt once; the cache
       ends on a password change, an app-password revoke, a disabled account
       and the session epoch, and a test pins each.
-- [ ] The bcrypt cost stays at least `bcrypt.DefaultCost`; the story records
-      why it was not lowered.
+- [x] The bcrypt cost stays at least `bcrypt.DefaultCost`; the story records
+      why it was not lowered. Decided by the operator on 2026-12-15: the cost
+      stays at `bcrypt.DefaultCost` (10). Lowering it would weaken every
+      stored password against offline cracking, and no deployment runs at the
+      scale where login cost limits it yet; capacity under a reconnect wave
+      comes from the cap and the login cache above, not from a cheaper hash.
 - [ ] The load test's 25,000-connection step no longer collapses on the
       same machine: connections either establish or are refused with a
       temporary error, and the open count rises to the cap.
 
 **Status at v0.19.2:** not met. No cap on bcrypt or TLS handshakes; the
-login cache covers DAV only (`AuthenticateDAV`), not IMAP; the bcrypt cost is
-`bcrypt.DefaultCost` but no reason for keeping it is recorded; the 25,000
+login cache covers DAV only (`AuthenticateDAV`), not IMAP; the bcrypt cost
+stays at `bcrypt.DefaultCost` (decision recorded above); the 25,000
 step peaked at 13,675 connections with timeouts
 (`docs/design/load-test-results-v0.19.md`).
 
