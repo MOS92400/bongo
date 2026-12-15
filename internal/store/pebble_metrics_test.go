@@ -164,7 +164,10 @@ func TestPebbleMetricsAreOptIn(t *testing.T) {
 			t.Fatalf("Set: %v", err)
 		}
 	}
-	before := scrape(t, "bongo_pebble_wal_fsync_seconds_count")
+	// Pebble records an fsync's latency after it wakes the commit waiting on
+	// it, so the last Set can return before its sample lands. Take the
+	// baseline once main's count has stopped moving.
+	before := scrapeSettled(t, "bongo_pebble_wal_fsync_seconds_count")
 
 	plain, err := NewPebbleStore(t.TempDir())
 	if err != nil {
@@ -183,6 +186,25 @@ func TestPebbleMetricsAreOptIn(t *testing.T) {
 	}
 	if got := scrape(t, "bongo_pebble_wal_fsync_seconds_count"); got != before {
 		t.Errorf("closing a store without WithMetrics changed the source: %v -> %v", before, got)
+	}
+}
+
+// scrapeSettled scrapes name until two reads 50ms apart agree, for at most
+// 5 seconds, and returns the settled value.
+func scrapeSettled(t *testing.T, name string) float64 {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	prev := scrape(t, name)
+	for {
+		time.Sleep(50 * time.Millisecond)
+		cur := scrape(t, name)
+		if cur == prev {
+			return cur
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%s still changing after 5s: %v -> %v", name, prev, cur)
+		}
+		prev = cur
 	}
 }
 
