@@ -9,13 +9,16 @@ import (
 )
 
 // MaxIndexedBodyBytes caps how much body text is handed to Bleve for a single
-// message.
+// message: 256 KiB, the size the 1.0 plan sets (US-P2). Words past it are not
+// searchable; the message itself is stored whole.
 //
-// This is a guard against pathological input, not an indexing strategy: at 1MB
-// of extracted text a message is already far past anything a human wrote, and
-// the alternative is letting one mail dictate the size of a user's index and
-// the memory used to build it. Ordinary mail is nowhere near the cap.
-const MaxIndexedBodyBytes = 1 << 20
+// This is a guard against pathological input, not an indexing strategy:
+// ordinary mail has a few KiB of text and a long newsletter tens of KiB, so
+// only pasted logs, generated reports and very long forwarded chains reach
+// it. The alternative is letting one mail dictate the size of a user's index
+// and the memory used to build it. Quoted replies are indexed with the rest of
+// the body (docs/design/search.md).
+const MaxIndexedBodyBytes = 256 << 10
 
 // Reasons MailIndexContent has nothing to return. Callers tell them apart with
 // errors.Is: the first and last will never change for the message, the second
