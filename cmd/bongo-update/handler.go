@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/bongo-project/bongo/internal/updatecheck"
 )
 
 const (
@@ -33,11 +35,16 @@ const (
 	unavailable      = `{"error":"unavailable"}`
 )
 
-// config is what the service answers with.
+// config is what the service answers with. Security marks the latest
+// release as a security update for every server. SecuritySince, when set, is
+// the oldest release with every security fix so far: a server running an
+// older version is told the update is a security update, and one running it
+// or newer is told it is a normal update.
 type config struct {
 	Latest          string
 	ReleaseNotesURL string
 	Security        bool
+	SecuritySince   string
 }
 
 // valid reports whether the config can be served.
@@ -58,7 +65,12 @@ type handler struct {
 	now   func() time.Time
 	logf  func(string, ...any)
 	valid bool
-	reply []byte
+	// reply is the answer without the security marking and secureReply the
+	// answer with it; securityFor picks one per request.
+	reply         []byte
+	secureReply   []byte
+	security      bool
+	securitySince string
 
 	mu       sync.Mutex
 	day      string
@@ -102,19 +114,30 @@ func (h *handler) admit(day, version string) bool {
 }
 
 func newHandler(c config, st store, now func() time.Time, logf func(string, ...any)) *handler {
-	h := &handler{st: st, now: now, logf: logf, valid: c.valid()}
+	h := &handler{st: st, now: now, logf: logf, valid: c.valid(), security: c.Security, securitySince: c.SecuritySince}
 	if h.valid {
-		var buf bytes.Buffer
-		enc := json.NewEncoder(&buf)
-		enc.SetEscapeHTML(false)
-		_ = enc.Encode(struct {
-			Latest          string `json:"latest"`
-			ReleaseNotesURL string `json:"release_notes_url"`
-			Security        bool   `json:"security"`
-		}{c.Latest, c.ReleaseNotesURL, c.Security})
-		h.reply = bytes.TrimRight(buf.Bytes(), "\n")
+		h.reply = encodeReply(c, false)
+		h.secureReply = encodeReply(c, true)
 	}
 	return h
+}
+
+func encodeReply(c config, security bool) []byte {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(struct {
+		Latest          string `json:"latest"`
+		ReleaseNotesURL string `json:"release_notes_url"`
+		Security        bool   `json:"security"`
+	}{c.Latest, c.ReleaseNotesURL, security})
+	return bytes.TrimRight(buf.Bytes(), "\n")
+}
+
+// securityFor reports whether a server running version should be told the
+// latest release is a security update. version has passed normaliseVersion.
+func (h *handler) securityFor(version string) bool {
+	return h.security || (h.securitySince != "" && updatecheck.Newer(h.securitySince, version))
 }
 
 func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -203,5 +226,9 @@ func (h *handler) check(w http.ResponseWriter, r *http.Request) {
 			h.logf("counting failed: %s", describeErr(err))
 		}
 	}
-	reply(w, http.StatusOK, string(h.reply), "")
+	body = h.reply
+	if h.securityFor(req.version) {
+		body = h.secureReply
+	}
+	reply(w, http.StatusOK, string(body), "")
 }

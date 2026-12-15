@@ -22,6 +22,8 @@ The reply is `200` with exactly:
 {"latest": "0.17.0", "release_notes_url": "https://...", "security": false}
 ```
 
+- `security` depends on the version in the request: see `--security-since`.
+  It is the only part of the reply that does.
 - A leading `v` on the version is accepted and removed.
 - The body must hold exactly those two string fields, at most 1 KiB. Anything
   else, a version that is not strict semantic versioning (no build metadata, at
@@ -104,7 +106,8 @@ Flags, each with an environment fallback (the flag wins):
 | `--metrics-listen` | `BONGO_UPDATE_METRICS_LISTEN` | Address of the private metrics listener. Default `127.0.0.1:9090`. The service refuses to start if it could share a socket with `--listen`: the same port on the same host, or the same port with an unspecified host (`:9090`, `0.0.0.0:9090`, `[::]:9090`) on either side. |
 | `--latest` | `BONGO_UPDATE_LATEST` | Latest release, e.g. `0.17.0` (a leading `v` is removed). Default: the version this binary was built with. A build that is not a final release (`dev`, an untagged commit or a pre-release such as `0.17.0-rc.1`) refuses to start without it, so a release candidate never advertises itself. |
 | `--release-notes-url` | `BONGO_UPDATE_RELEASE_NOTES_URL` | An `https` URL. Default `https://update.bongo-project.org/releases/{latest}`. |
-| `--security` | `BONGO_UPDATE_SECURITY` | `true` or `false` (nothing else). Set `true` for a release that fixes a security issue, and back to `false` for the next release that does not: the setting outlives the image. Default `false`. |
+| `--security-since` | `BONGO_UPDATE_SECURITY_SINCE` | The oldest release that has every security fix so far, e.g. `0.19.1` (a leading `v` is removed). A server running an older version is told `"security": true`; a server running it or newer is told `false`. Set it to the release when a release fixes a security issue, and leave it there for the releases after it: they are normal updates for servers that already have the fix and security updates for servers that do not. Must not be newer than `--latest`. Default: not set. |
+| `--security` | `BONGO_UPDATE_SECURITY` | `true` or `false` (nothing else). `true` tells every server, whatever it runs, that the latest release is a security update, and overrides `--security-since`. Use `--security-since` instead. Default `false`. |
 | none | `BONGO_UPDATE_DSN` | PostgreSQL connection string, required. Environment only, so it never shows in a process list. Never logged. |
 
 Invalid settings, a missing DSN or a database that is still unreachable after

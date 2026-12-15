@@ -96,7 +96,8 @@ func resolve(args []string, getenv func(string) string, stderr io.Writer) (setti
 	metricsListen := fs.String("metrics-listen", "127.0.0.1:9090", "address of the private metrics listener; must differ from --listen (env BONGO_UPDATE_METRICS_LISTEN)")
 	latest := fs.String("latest", "", "latest release version (env BONGO_UPDATE_LATEST; default: this binary's version)")
 	notes := fs.String("release-notes-url", "", "release notes URL (env BONGO_UPDATE_RELEASE_NOTES_URL; default https://update.bongo-project.org/releases/{latest})")
-	security := fs.String("security", "false", "true when the latest release fixes a security issue (env BONGO_UPDATE_SECURITY)")
+	security := fs.String("security", "false", "true to mark the latest release as a security update for every server (env BONGO_UPDATE_SECURITY)")
+	securitySince := fs.String("security-since", "", "oldest release with every security fix; older servers are told the update is a security update (env BONGO_UPDATE_SECURITY_SINCE)")
 	if err := fs.Parse(args); err != nil {
 		return settings{}, err
 	}
@@ -114,6 +115,7 @@ func resolve(args []string, getenv func(string) string, stderr io.Writer) (setti
 	pick("latest", "BONGO_UPDATE_LATEST", latest)
 	pick("release-notes-url", "BONGO_UPDATE_RELEASE_NOTES_URL", notes)
 	pick("security", "BONGO_UPDATE_SECURITY", security)
+	pick("security-since", "BONGO_UPDATE_SECURITY_SINCE", securitySince)
 
 	// One shared address would put /metrics on the public port.
 	if sameListener(*listen, *metricsListen) {
@@ -145,7 +147,18 @@ func resolve(args []string, getenv func(string) string, stderr io.Writer) (setti
 	if *notes == "" {
 		*notes = "https://update.bongo-project.org/releases/" + l
 	}
-	cfg := config{Latest: l, ReleaseNotesURL: *notes, Security: sec}
+	since := ""
+	if *securitySince != "" {
+		v, ok := normaliseVersion(*securitySince)
+		if !ok {
+			return settings{}, errors.New("security-since is not a semantic version")
+		}
+		if updatecheck.Newer(v, l) {
+			return settings{}, errors.New("security-since is newer than latest")
+		}
+		since = v
+	}
+	cfg := config{Latest: l, ReleaseNotesURL: *notes, Security: sec, SecuritySince: since}
 	if !cfg.valid() {
 		return settings{}, errors.New("release notes URL must be an https URL")
 	}
@@ -192,7 +205,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stderr 
 	for _, sv := range servers {
 		go func() { errc <- sv.ListenAndServe() }()
 	}
-	logf("listening on %s, metrics on %s, latest %s, security %t", s.listen, s.metricsListen, s.cfg.Latest, s.cfg.Security)
+	logf("listening on %s, metrics on %s, latest %s, security %t, security since %q", s.listen, s.metricsListen, s.cfg.Latest, s.cfg.Security, s.cfg.SecuritySince)
 
 	// Either server stopping on its own stops the service: a public listener
 	// without metrics, or metrics without the public listener, is not a

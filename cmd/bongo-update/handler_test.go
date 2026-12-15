@@ -98,6 +98,40 @@ func TestCheckOK(t *testing.T) {
 	}
 }
 
+// With SecuritySince set, a server older than it is told the latest release
+// is a security update and one running it or newer is told it is a normal
+// one. Security true still marks it for every server.
+func TestCheckSecuritySince(t *testing.T) {
+	tests := []struct {
+		name     string
+		security bool
+		running  string
+		want     bool
+	}{
+		{"older minor", false, "0.18.3", true},
+		{"older patch", false, "0.19.0", true},
+		{"pre-release of the fix", false, "0.19.1-rc.1", true},
+		{"the fixed release", false, "0.19.1", false},
+		{"newer than the fix", false, "0.19.2", false},
+		{"newer than latest", false, "0.20.0", false},
+		{"security true wins", true, "0.19.1", true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			c := config{Latest: "0.19.2", ReleaseNotesURL: "https://update.example.org/releases/0.19.2", Security: tc.security, SecuritySince: "0.19.1"}
+			h, _, _ := newTestHandler(c)
+			rec := do(h, "POST", "/v1/check", checkBody(tc.running, goodID))
+			if rec.Code != 200 {
+				t.Fatalf("status %d", rec.Code)
+			}
+			want := fmt.Sprintf(`{"latest":"0.19.2","release_notes_url":"https://update.example.org/releases/0.19.2","security":%t}`, tc.want)
+			if rec.Body.String() != want {
+				t.Errorf("body %q, want %q", rec.Body.String(), want)
+			}
+		})
+	}
+}
+
 func TestCheckSecurityAndNoHTMLEscape(t *testing.T) {
 	c := config{Latest: "1.0.0", ReleaseNotesURL: "https://x.example/r?a=1&b=2", Security: true}
 	h, _, _ := newTestHandler(c)
