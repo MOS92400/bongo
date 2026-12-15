@@ -215,7 +215,42 @@ func TestReadyImpliesWebBound(t *testing.T) {
 // TestRunControlPortTakenNeverReady holds the control port and checks that Run
 // fails naming the control listener, never reports ready, and releases the web
 // port it had already bound.
+//
+// The SMTP, IMAP and POP3 ports are picked free and released before Run binds
+// them, so another test can take one first and Run fails on that listener
+// before it reaches the control port. Such an attempt is retried with fresh
+// ports; any other error fails the test.
 func TestRunControlPortTakenNeverReady(t *testing.T) {
+	const attempts = 3
+	for i := 1; ; i++ {
+		cfg, runErr, sawReady := runControlPortTaken(t)
+		if runErr != nil && !strings.Contains(runErr.Error(), "control listen") &&
+			strings.Contains(runErr.Error(), "address already in use") && i < attempts {
+			t.Logf("attempt %d lost a port race, retrying: %v", i, runErr)
+			continue
+		}
+		if runErr == nil || !strings.Contains(runErr.Error(), "control listen") {
+			t.Fatalf("Run error = %v, want one containing %q", runErr, "control listen")
+		}
+		if sawReady {
+			t.Error("Ready() was true although the control listener never bound")
+		}
+		// The web listener bound first must not be leaked to the next attempt.
+		webAddr := net.JoinHostPort("127.0.0.1", strconv.Itoa(cfg.Web.Port))
+		ln, err := net.Listen("tcp", webAddr)
+		if err != nil {
+			t.Fatalf("web port still held after a control bind failure: %v", err)
+		}
+		_ = ln.Close()
+		return
+	}
+}
+
+// runControlPortTaken runs a dev agent whose control port is held by another
+// listener and returns its config, Run's error and whether Ready() was ever
+// seen true. The agent is shut down when the test ends.
+func runControlPortTaken(t *testing.T) (*config.Config, error, bool) {
+	t.Helper()
 	cfg := readyTestConfig(t, "dev")
 	held, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -225,6 +260,8 @@ func TestRunControlPortTakenNeverReady(t *testing.T) {
 	cfg.Server.ControlAddr = held.Addr().String()
 
 	a := newReadyTestAgent(t, cfg)
+	// Shutdown runs at cleanup, after the caller's web-port check: shutting
+	// down here would release a leaked port and hide the leak.
 	t.Cleanup(func() { _ = a.Shutdown() })
 
 	var sawReady atomic.Bool
@@ -258,20 +295,7 @@ func TestRunControlPortTakenNeverReady(t *testing.T) {
 	}
 	close(stopPoll)
 	<-pollDone
-
-	if runErr == nil || !strings.Contains(runErr.Error(), "control listen") {
-		t.Fatalf("Run error = %v, want one containing %q", runErr, "control listen")
-	}
-	if sawReady.Load() || a.Ready() {
-		t.Error("Ready() was true although the control listener never bound")
-	}
-	// The web listener bound first must not be leaked to the next attempt.
-	webAddr := net.JoinHostPort("127.0.0.1", strconv.Itoa(cfg.Web.Port))
-	ln, err := net.Listen("tcp", webAddr)
-	if err != nil {
-		t.Fatalf("web port still held after a control bind failure: %v", err)
-	}
-	_ = ln.Close()
+	return cfg, runErr, sawReady.Load() || a.Ready()
 }
 
 // TestControlServerHasExplicitTimeouts runs a real agent and inspects the
