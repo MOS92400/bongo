@@ -295,6 +295,15 @@ in Phase S its effect on speed, measured by US-P1.
       existing probe check), and a crash during a backlog loses no index
       entry for good (the rebuild or catch-up finds it).
 
+**Status at v0.19.2 (2026-12-15):** partly met. Indexing is batched per
+user, but a full queue makes Apply wait for a slot (`internal/cluster/fsm.go`)
+rather than catching up from Pebble later, and search lag is a backlog gauge
+only, not shown on `/admin`. Body text is capped at 1 MiB
+(`MaxIndexedBodyBytes`); the box is left open until the story records that
+size. Delivery reached about 27 messages/s against about 16 (1.7x, short of
+the 2x guess; no target set). The soak found every probe message by search,
+but its index backlog never exceeded 5, so no drained-backlog check yet.
+
 #### US-P3: Logins do not collapse under a reconnect wave
 **Size:** M. **Needs:** US-P1.
 
@@ -312,6 +321,12 @@ in Phase S its effect on speed, measured by US-P1.
 - [ ] The load test's 25,000-connection step no longer collapses on the
       same machine: connections either establish or are refused with a
       temporary error, and the open count rises to the cap.
+
+**Status at v0.19.2:** not met. No cap on bcrypt or TLS handshakes; the
+login cache covers DAV only (`AuthenticateDAV`), not IMAP; the bcrypt cost is
+`bcrypt.DefaultCost` but no reason for keeping it is recorded; the 25,000
+step peaked at 13,675 connections with timeouts
+(`docs/design/load-test-results-v0.19.md`).
 
 #### US-P4: Startup and background work do not open every account
 **Size:** S.
@@ -335,6 +350,11 @@ in Phase S its effect on speed, measured by US-P1.
 - [ ] The cause of any growth is found with the exposed Go runtime metrics
       and a heap profile, and fixed or recorded.
 - [ ] Bleve and SQLite caches have explicit sizes, documented.
+
+**Status at v0.19.2:** partly met. The rebuild out-of-memory was found and
+fixed (#298); the soak's RSS growth is not explained (8.2); no memory bound is
+set; only the number of open databases and indexes is capped, not their cache
+sizes.
 
 #### US-P6: The hot path logs and writes only what it needs
 **Size:** S.
@@ -373,6 +393,11 @@ temporary-failure path").
       every account reads the same over IMAP, CalDAV, CardDAV and the web.
 - [ ] `docs/` has one restore runbook for a single node, tested by that test.
 
+**Status at v0.19.2:** partly met. `test/integration/restore_test.go` covers
+mail over IMAP only, not calendars, contacts, grants, settings, CalDAV,
+CardDAV or the web, and not a restore into an empty data directory.
+`docs/backup.md` covers per-user restore, not a node runbook.
+
 #### US-R3: The open single-node follow-ups are closed or accepted
 **Size:** M.
 
@@ -380,7 +405,8 @@ temporary-failure path").
 - [ ] Every item in section 8.2 of the v0.17 PRD and of this PRD that applies
       to a single node is fixed or recorded as accepted for 1.0, with the
       reason. Multi-node and agent items move to the 2.0 PRD.
-- [ ] Known items at the time of writing: `GET /api/gal` has no rate limiter;
+- [ ] Known items at the time of writing: `GET /api/gal` has no rate limiter
+      (since fixed: 600 calls per user per hour, `GALRequestsPerHour`);
       per-user send limits cover submission and web compose only;
       uuencoded bodies and `message/global` are not inspected by the
       attachment policy; registration-listener connection cap and log rate
@@ -456,6 +482,10 @@ spam from a mail client, so most reports are lost.
 - [ ] `bongo config check` (or the existing validation path) reports
       deprecated keys.
 
+**Status at v0.19.2:** partly met. Diff classes are pinned by
+`TestEveryConfigLeafIsClassified`; defaults, validation and a reference line
+per key are not checked, and edge and agent keys are not marked experimental.
+
 ### Phase Q: Release quality
 
 #### US-Q1: Load test results are published for 1.0
@@ -480,8 +510,9 @@ publicly; 1.0 is not blocked on it.
 **Size:** S (mostly waiting).
 
 **Acceptance Criteria:**
-- [ ] pt-BR has had its native-speaker review (bongo-project/bongo#268);
-      without one it still ships unlabelled (decision 11).
+- [x] pt-BR has had its native-speaker review (bongo-project/bongo#268);
+      without one it still ships unlabelled (decision 11). Reviewed in #299;
+      the beta label went in v0.19.2 (#313).
 - [ ] de, es and fr have had a native-speaker pass on strings added since
       their last review.
 
@@ -496,6 +527,10 @@ publicly; 1.0 is not blocked on it.
       configuration for 1.x and clustering is experimental until 2.0.
 - [ ] The release follows the release checklist in CLAUDE.md, plus the
       compatibility document published on the website.
+
+**Status at v0.19.2:** `SECURITY.md` says single node is the reviewed
+configuration and clustering less tested, but not "supported for 1.x" or
+"experimental until 2.0".
 
 ## 4. Functional Requirements
 
