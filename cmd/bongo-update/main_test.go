@@ -68,6 +68,18 @@ func TestResolve(t *testing.T) {
 		},
 		{name: "security 1 refused", version: "v1.0.0", args: []string{"--security", "1"}, wantErr: "security"},
 		{name: "security env garbage refused", version: "v1.0.0", env: map[string]string{"BONGO_UPDATE_SECURITY": "yes"}, wantErr: "security"},
+		{
+			name: "security since from env, leading v stripped", version: "v0.19.2",
+			env:  map[string]string{"BONGO_UPDATE_SECURITY_SINCE": "v0.19.1"},
+			want: settings{listen: ":8080", metricsListen: "127.0.0.1:9090", cfg: config{Latest: "0.19.2", ReleaseNotesURL: "https://update.bongo-project.org/releases/0.19.2", SecuritySince: "0.19.1"}},
+		},
+		{
+			name: "security since flag beats env", version: "v0.19.2",
+			args: []string{"--security-since", "0.19.2"}, env: map[string]string{"BONGO_UPDATE_SECURITY_SINCE": "0.19.1"},
+			want: settings{listen: ":8080", metricsListen: "127.0.0.1:9090", cfg: config{Latest: "0.19.2", ReleaseNotesURL: "https://update.bongo-project.org/releases/0.19.2", SecuritySince: "0.19.2"}},
+		},
+		{name: "security since not a version", version: "v0.19.2", args: []string{"--security-since", "0.19"}, wantErr: "security-since is not a semantic version"},
+		{name: "security since newer than latest", version: "v0.19.2", args: []string{"--security-since", "0.19.3"}, wantErr: "security-since is newer than latest"},
 		{name: "bad latest", version: "v1.0.0", args: []string{"--latest", "1.0"}, wantErr: "semantic version"},
 		{name: "http notes url", version: "v1.0.0", args: []string{"--release-notes-url", "http://x.example/"}, wantErr: "https"},
 		{name: "unknown flag", version: "v1.0.0", args: []string{"--bogus"}, wantErr: "bogus"},

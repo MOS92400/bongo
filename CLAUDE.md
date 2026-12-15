@@ -84,9 +84,10 @@ Three binaries: `bongo` (the server), `bongo-import` (mail import from mbox/mail
 5. Update the update endpoint. The release step is deploying the `bongo-update` image
    ("Publish image" pushes `ghcr.io/bongo-project/bongo-update` for the tag, built from
    `deploy/update.Dockerfile`). Its latest version defaults to the version it was built
-   with, so the tag is the setting. Set `BONGO_UPDATE_SECURITY=true` in its environment when
-   the release fixes a security issue and back to `false` (or unset) for the next release that
-   does not, since it outlives the image; `BONGO_UPDATE_RELEASE_NOTES_URL` (or the flag) to
+   with, so the tag is the setting. When the release fixes a security issue, set
+   `BONGO_UPDATE_SECURITY_SINCE` to it; leave it unchanged for releases that do not, so servers
+   older than the last security fix still see a security update and newer ones a normal one.
+   Keep `BONGO_UPDATE_SECURITY` unset (it marks every server); `BONGO_UPDATE_RELEASE_NOTES_URL` (or the flag) to
    override the default notes URL. A pre-release tag needs an explicit
    `BONGO_UPDATE_LATEST`, so an rc image never advertises itself. Needs the operator's go,
    like prod, and only once the release binaries and image are published: deploying
