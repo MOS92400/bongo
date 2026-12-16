@@ -2188,3 +2188,10 @@ Asked about the tag, the operator reversed decision 21: both findings fixed firs
 - Advisor REJECTED the first run-book: it cited a clamd `on_failure = "defer"` that does not exist (the server would not start), a soakhooks gated indexer that does not exist and a `telemetry.metrics` key that does not exist. Fixed. The worker ran no profile; the orchestrator had a separate agent run one locally (18 minutes, spool to its 50,000 cap): Go heap flat at 86 to 96 MiB, non-Go grows with SQLite files, no unbounded holder. Pebble's block cache is inside the Go heap in CGO_ENABLED=0 builds.
 - PATTERN: [docs] Check every config key, value and build hook a run-book step names against the code before accepting it.
 - PATTERN: [performance] On macOS the fsync cost makes the pipeline the bottleneck, so an indexer backlog cannot be reproduced there without a hook.
+
+## 2026-12-16: 57.5 US-R1 pipeline retry (v0.20.0)
+- Temporary stage failures retry with backoff: the envelope goes back to `incoming/` with its due time as the file time, so the blob GC's spool scan and an older binary need no change; Dequeue stops at the first future entry. Proto fields 26 to 29 on QueueEnvelope; `pipeline.retry` config block.
+- Only failures where nothing could have committed are temporary; an apply error that may have committed stays permanent so a retry cannot store a message twice.
+- Advisor review MINOR. Fixed by the orchestrator: the SRS bounce relay is an outbound enqueue inside the recipient loop and was repeated on retry (now a `rcpt|srs` progress key, test mutation-checked); the error added to the fail and retry log lines; doc said an older binary drops `delivered_destinations` (protobuf keeps unknown fields; it ignores them). Resolver and prefs read errors left permanent, logged in 8.2.
+- PATTERN: [idempotency] A per-envelope progress list must cover every side effect inside the loop, outbound enqueues included, not only mailbox writes.
+- PATTERN: [spool] Defer a spool entry by its file time in the directory it already lives in, so every scanner of that directory (GC, older binaries) keeps working unchanged.

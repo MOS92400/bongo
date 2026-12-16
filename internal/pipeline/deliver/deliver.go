@@ -406,6 +406,13 @@ func (p *DeliverProcessor) deliverMail(ctx context.Context, id, rcpt, userID, ma
 	}
 }
 
+// destinationKey names one write of the deliver stage for the envelope's
+// progress list: the recipient address and the mailbox ("copy:" prefix for a
+// copy, "booking" for an answered booking request), lower-cased.
+func destinationKey(rcpt, what string) string {
+	return strings.ToLower(rcpt) + "|" + strings.ToLower(what)
+}
+
 // Name returns the stage identifier used by the pipeline runner.
 func (p *DeliverProcessor) Name() string {
 	return "deliver"
@@ -464,7 +471,8 @@ func (p *DeliverProcessor) Process(ctx context.Context, env *bongov1.QueueEnvelo
 	stepStart := time.Now()
 	raw, err := io.ReadAll(msg)
 	if err != nil {
-		return nil, fmt.Errorf("deliver: read message: %w", err)
+		// Nothing has been written yet, so a later attempt is safe.
+		return nil, pipeline.Temporary(fmt.Errorf("deliver: read message: %w", err))
 	}
 	tRead = mark(stepStart)
 
@@ -629,7 +637,8 @@ func (p *DeliverProcessor) Process(ctx context.Context, env *bongov1.QueueEnvelo
 	// only to give up on the one write that failed: a write it gives up on was
 	// never applied, so the loop then fails exactly as an apply error always has.
 	if err := ctx.Err(); err != nil {
-		return nil, fmt.Errorf("deliver: message %s abandoned before delivery: %w", env.Id, err)
+		// Nothing has been written yet, so a later attempt is safe.
+		return nil, pipeline.Temporary(fmt.Errorf("deliver: message %s abandoned before delivery: %w", env.Id, err))
 	}
 
 	// Decide every forward before the recipient loop needs the answer: a user who
@@ -657,7 +666,13 @@ func (p *DeliverProcessor) Process(ctx context.Context, env *bongov1.QueueEnvelo
 		// and resolving would hand a bounce to a catch-all owner. It arrives
 		// here without passing SMTP RCPT (our own DSNs, agent-role deposits).
 		if p.isHostedSRS(rcpt) {
-			p.relaySRSBounce(env, gate, rcpt, reversed)
+			// The relay is an outbound enqueue: record it like a delivery so a
+			// retry of this envelope does not relay the bounce again.
+			srsKey := rcpt + "|srs"
+			if !slices.Contains(env.DeliveredDestinations, srsKey) {
+				p.relaySRSBounce(env, gate, rcpt, reversed)
+				env.DeliveredDestinations = append(env.DeliveredDestinations, srsKey)
+			}
 			continue
 		}
 		// The reserved no-relay sender takes bounces for forwards of
@@ -740,7 +755,13 @@ func (p *DeliverProcessor) Process(ctx context.Context, env *bongov1.QueueEnvelo
 					booking.sender = p.verifiedFrom(env, raw, dmarcResult)
 				}
 			}
+			bookingKey := destinationKey(rcpt, "booking")
+			if slices.Contains(env.DeliveredDestinations, bookingKey) {
+				// Answered by an earlier attempt of this envelope.
+				continue
+			}
 			if booking.sender != "" && p.resourceBookings.AnswerBooking(userID, booking.sender, booking.part, booking.method) {
+				env.DeliveredDestinations = append(env.DeliveredDestinations, bookingKey)
 				p.logger.Info("deliver: booking request answered, not stored",
 					"recipient", rcpt, "user", userID, "id", env.Id)
 				p.reportDelivered(env, rcpt, messageID, spamScore, spamTag)
@@ -811,6 +832,11 @@ func (p *DeliverProcessor) Process(ctx context.Context, env *bongov1.QueueEnvelo
 			copyMetas = append(copyMetas, &copyDelivery{mailbox: mb, meta: cm})
 		}
 
+		// A destination written by an earlier attempt of this envelope (a
+		// temporary failure at a later one) is not written again.
+		normalKey := destinationKey(rcpt, targetMailbox)
+		normalDone := slices.Contains(env.DeliveredDestinations, normalKey)
+
 		applyStart := time.Now()
 		var applyErr error
 		if env.DiscardNormal {
@@ -818,21 +844,36 @@ func (p *DeliverProcessor) Process(ctx context.Context, env *bongov1.QueueEnvelo
 			// forwards: the normal destination is skipped, nothing else.
 			p.logger.Info("deliver: normal destination skipped (delete rule)",
 				"recipient", rcpt, "user", userID, "id", env.Id)
-		} else {
+		} else if !normalDone {
 			applyErr = p.deliverMail(ctx, env.Id, rcpt, userID, targetMailbox, meta, env.PendingFlags)
+			if applyErr == nil {
+				env.DeliveredDestinations = append(env.DeliveredDestinations, normalKey)
+			}
 		}
 		for _, c := range copyMetas {
 			if applyErr != nil {
 				break
 			}
+			copyKey := destinationKey(rcpt, "copy:"+c.mailbox)
+			if slices.Contains(env.DeliveredDestinations, copyKey) {
+				continue
+			}
 			applyErr = p.deliverMail(ctx, env.Id, rcpt, userID, c.mailbox, c.meta, env.PendingFlags)
 			if applyErr == nil {
+				env.DeliveredDestinations = append(env.DeliveredDestinations, copyKey)
 				p.logger.Debug("deliver: copy stored",
 					"recipient", rcpt, "user", userID, "guid", c.meta.Guid, "id", env.Id, "target_mailbox", c.mailbox)
 			}
 		}
 		tApply += mark(applyStart)
 		if applyErr != nil {
+			// A write that provably never entered the log is temporary: every
+			// destination written so far is in DeliveredDestinations, so the
+			// retry repeats only what is missing. Any other apply error may
+			// have committed and stays permanent.
+			if neverEnteredLog(applyErr) {
+				applyErr = pipeline.Temporary(applyErr)
+			}
 			return nil, fmt.Errorf("deliver: apply delivery command for %s: %w", rcpt, applyErr)
 		}
 
@@ -843,7 +884,9 @@ func (p *DeliverProcessor) Process(ctx context.Context, env *bongov1.QueueEnvelo
 		if !strings.EqualFold(targetMailbox, "Junk") && !slices.Contains(replyUsers, userID) {
 			replyUsers = append(replyUsers, userID)
 		}
-		p.reportDelivered(env, rcpt, messageID, spamScore, spamTag)
+		if !normalDone {
+			p.reportDelivered(env, rcpt, messageID, spamScore, spamTag)
+		}
 		p.logger.Debug("deliver: mail stored",
 			// The envelope recipient, not just the resolved user ID: an alias and
 			// its target share one UUID, so a UUID alone cannot say which address

@@ -2482,6 +2482,12 @@ func (a *Agent) Run(ctx context.Context) error {
 			pipeline.WithWorkers(a.Config.Pipeline.Workers),
 			pipeline.WithPollInterval(a.Config.Pipeline.PipelinePollInterval()),
 			pipeline.WithMessageTimeout(a.Config.Pipeline.MessageTimeoutDuration()),
+			pipeline.WithRetryPolicy(pipeline.RetryPolicy{
+				MaxAttempts:    a.Config.Pipeline.Retry.Attempts(),
+				MaxAge:         a.Config.Pipeline.Retry.Age(),
+				InitialBackoff: a.Config.Pipeline.Retry.Initial(),
+				MaxBackoff:     a.Config.Pipeline.Retry.Max(),
+			}),
 		)
 
 		pipelineCtx, pipelineCancel := context.WithCancel(ctx)

@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/bongo-project/bongo/internal/observability"
 	bongov1 "github.com/bongo-project/bongo/proto/bongo/v1"
 )
 
@@ -33,6 +34,34 @@ type Runner struct {
 	pollInterval time.Duration
 
 	messageTimeout time.Duration
+
+	retry RetryPolicy
+	// now is the clock for the retry schedule; tests replace it.
+	now func() time.Time
+}
+
+// WithRetryPolicy sets the bounds and backoff for temporary stage failures.
+// A field that is not positive keeps its default.
+func WithRetryPolicy(p RetryPolicy) RunnerOption {
+	return func(r *Runner) {
+		if p.MaxAttempts > 0 {
+			r.retry.MaxAttempts = p.MaxAttempts
+		}
+		if p.MaxAge > 0 {
+			r.retry.MaxAge = p.MaxAge
+		}
+		if p.InitialBackoff > 0 {
+			r.retry.InitialBackoff = p.InitialBackoff
+		}
+		if p.MaxBackoff > 0 {
+			r.retry.MaxBackoff = p.MaxBackoff
+		}
+	}
+}
+
+// withClock replaces the retry clock (tests).
+func withClock(now func() time.Time) RunnerOption {
+	return func(r *Runner) { r.now = now }
 }
 
 // RunnerOption is a functional option for Runner.
@@ -77,6 +106,8 @@ func NewRunner(spool *SpoolStore, blobs BlobReader, stages []Processor, logger *
 		pollInterval: defaultPollInterval,
 
 		messageTimeout: defaultMessageTimeout,
+		retry:          DefaultRetryPolicy,
+		now:            time.Now,
 	}
 	for _, o := range opts {
 		o(r)
@@ -215,10 +246,9 @@ func (r *Runner) processMessage(ctx context.Context, env *bongov1.QueueEnvelope)
 		// Re-read the blob for each stage so readers are independent.
 		rc, err := r.blobs.ReadBlob(env.BlobHash)
 		if err != nil {
-			if moveErr := r.spool.Move(env.Id, "processing", "error"); moveErr != nil {
-				r.logger.Error("pipeline: move to error failed", append(envIdentity(env), "error", moveErr)...)
-			}
-			return fmt.Errorf("pipeline: read blob for %s stage %s: %w", env.Id, stage.Name(), err)
+			// The reader says which failures may pass (BlobReader): an
+			// unmarked one, a missing blob included, is permanent.
+			return r.fail(env, stage.Name(), fmt.Errorf("pipeline: read blob for %s stage %s: %w", env.Id, stage.Name(), err))
 		}
 
 		env.CurrentStage = stage.Name()
@@ -231,10 +261,7 @@ func (r *Runner) processMessage(ctx context.Context, env *bongov1.QueueEnvelope)
 				r.logger.Error("pipeline: message exceeded time budget",
 					append(envIdentity(env), "stage", stage.Name(), "budget", r.messageTimeout)...)
 			}
-			if moveErr := r.spool.Move(env.Id, "processing", "error"); moveErr != nil {
-				r.logger.Error("pipeline: move to error failed", append(envIdentity(env), "error", moveErr)...)
-			}
-			return fmt.Errorf("pipeline: stage %s for %s: %w", stage.Name(), env.Id, err)
+			return r.fail(env, stage.Name(), fmt.Errorf("pipeline: stage %s for %s: %w", stage.Name(), env.Id, err))
 		}
 
 		env.Stages = append(env.Stages, result)
@@ -271,10 +298,7 @@ func (r *Runner) processMessage(ctx context.Context, env *bongov1.QueueEnvelope)
 
 		// Persist envelope state after each stage.
 		if err := r.spool.WriteEnvelope("processing", env); err != nil {
-			if moveErr := r.spool.Move(env.Id, "processing", "error"); moveErr != nil {
-				r.logger.Error("pipeline: move to error failed", append(envIdentity(env), "error", moveErr)...)
-			}
-			return fmt.Errorf("pipeline: write envelope %s after stage %s: %w", env.Id, stage.Name(), err)
+			return r.fail(env, stage.Name(), fmt.Errorf("pipeline: write envelope %s after stage %s: %w", env.Id, stage.Name(), Temporary(err)))
 		}
 	}
 
@@ -292,6 +316,71 @@ func (r *Runner) processMessage(ctx context.Context, env *bongov1.QueueEnvelope)
 
 	r.logger.Debug("pipeline: message processed", envIdentity(env)...)
 	return nil
+}
+
+// fail handles a stage failure. A permanent failure, and a temporary one that
+// has used up its attempts or its age, moves the envelope to error/. Any other
+// temporary failure persists the attempt count and the next attempt time with
+// the envelope and returns it to incoming/, where Dequeue holds it until due.
+// The returned error is the one passed in, so the caller logs it.
+//
+// The envelope is never dropped: if it cannot be re-queued it goes to error/
+// as before retries existed, and if that move fails it stays in processing/,
+// which RecoverCrashed returns to incoming/ at the next start. Logs carry the
+// envelope identity, stage and attempts, never the body.
+func (r *Runner) fail(env *bongov1.QueueEnvelope, stage string, cause error) error {
+	label := stageLabel(stage)
+	toError := func(reason string) {
+		observability.PipelineStageFailures.WithLabelValues(label, reason).Inc()
+		if moveErr := r.spool.Move(env.Id, "processing", "error"); moveErr != nil {
+			r.logger.Error("pipeline: move to error failed", append(envIdentity(env), "error", moveErr)...)
+		}
+	}
+
+	if !errors.Is(cause, ErrTemporary) {
+		r.logger.Error("pipeline: permanent stage failure, moved to error",
+			append(envIdentity(env), "stage", stage, "attempts", env.Attempts, "reason", "permanent", "error", cause)...)
+		toError("permanent")
+		return cause
+	}
+
+	now := r.now()
+	attempts := env.Attempts + 1
+	due := now.Add(r.retry.backoff(int(attempts)))
+	exhausted := int(attempts) >= r.retry.MaxAttempts
+	if env.ReceivedAt > 0 && !due.Before(time.Unix(env.ReceivedAt, 0).Add(r.retry.MaxAge)) {
+		exhausted = true
+	}
+	if exhausted {
+		r.logger.Error("pipeline: temporary stage failure not retried again, moved to error",
+			append(envIdentity(env), "stage", stage, "attempts", attempts, "reason", "exhausted", "error", cause)...)
+		env.Attempts = attempts
+		env.LastTempStage = stage
+		env.CurrentStage = ""
+		if err := r.spool.WriteEnvelope("processing", env); err != nil {
+			r.logger.Error("pipeline: write envelope before error failed",
+				append(envIdentity(env), "error", err)...)
+		}
+		toError("exhausted")
+		return cause
+	}
+
+	env.Attempts = attempts
+	env.NextAttemptAt = due.Unix()
+	env.LastTempStage = stage
+	env.CurrentStage = ""
+	if err := r.spool.Defer(env, time.Unix(env.NextAttemptAt, 0)); err != nil {
+		r.logger.Error("pipeline: re-queue after temporary failure failed, moved to error",
+			append(envIdentity(env), "stage", stage, "error", err, "cause", cause)...)
+		// Counted as permanent: the retry could not be scheduled, so no later
+		// attempt will happen. The log line says why.
+		toError("permanent")
+		return cause
+	}
+	observability.PipelineStageRetries.WithLabelValues(label).Inc()
+	r.logger.Warn("pipeline: temporary stage failure, retrying later",
+		append(envIdentity(env), "stage", stage, "attempts", attempts, "next_attempt_at", due.UTC().Format(time.RFC3339), "error", cause)...)
+	return cause
 }
 
 // flagsForStage returns the (checkedFlag, outcomeFlag) pair for a named stage.

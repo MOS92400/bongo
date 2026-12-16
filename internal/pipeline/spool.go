@@ -97,6 +97,17 @@ type SpoolStore struct {
 
 	// scans counts scans of incoming/; tests read it.
 	scans atomic.Int64
+
+	// now is the clock Dequeue compares a deferred envelope's due time with;
+	// tests replace it. Nil means time.Now.
+	now func() time.Time
+}
+
+func (s *SpoolStore) clock() time.Time {
+	if s.now != nil {
+		return s.now()
+	}
+	return time.Now()
 }
 
 // dequeueBatch is how many of the oldest envelopes one scan of incoming/ keeps
@@ -217,6 +228,16 @@ func (s *SpoolStore) Dequeue() (*bongov1.QueueEnvelope, error) {
 
 		src := filepath.Join(s.baseDir, "incoming", name)
 		dst := filepath.Join(s.baseDir, "processing", name)
+
+		// A deferred envelope (a temporary failure waiting for its next
+		// attempt) carries its due time as its modification time. The batch
+		// is oldest first, so everything behind a future entry is future too:
+		// drop the batch and serve nothing until the next scan. Envelopes
+		// that are due sort ahead of it, so it never holds one back.
+		if info, err := os.Stat(src); err == nil && info.ModTime().After(s.clock()) {
+			s.batch = nil
+			return nil, nil
+		}
 		if err := os.Rename(src, dst); err != nil {
 			if errors.Is(err, fs.ErrNotExist) {
 				// Removed or moved since the scan.
@@ -230,8 +251,35 @@ func (s *SpoolStore) Dequeue() (*bongov1.QueueEnvelope, error) {
 		if err != nil {
 			return nil, fmt.Errorf("spool: dequeue read %s: %w", id, err)
 		}
+		// The envelope's own due time is authoritative: a file whose
+		// modification time was reset (a restore, a copy) must still wait.
+		if due := env.GetNextAttemptAt(); due > s.clock().Unix() {
+			if err := s.Defer(env, time.Unix(due, 0)); err != nil {
+				return nil, fmt.Errorf("spool: dequeue re-defer %s: %w", id, err)
+			}
+			s.batch = nil
+			return nil, nil
+		}
 		return env, nil
 	}
+}
+
+// Defer writes env to processing/ and returns it to incoming/ with its
+// modification time set to due, so Dequeue does not serve it before then.
+// The caller sets env.NextAttemptAt (and the attempt count) first: they are
+// persisted before the move, so a crash in between leaves the envelope in
+// processing/ for RecoverCrashed with its progress recorded. The envelope
+// stays in incoming/ (a directory the blob GC scans), and an older binary,
+// which ignores the due time, processes it at once.
+func (s *SpoolStore) Defer(env *bongov1.QueueEnvelope, due time.Time) error {
+	if err := s.WriteEnvelope("processing", env); err != nil {
+		return err
+	}
+	path := filepath.Join(s.baseDir, "processing", env.Id+envSuffix)
+	if err := os.Chtimes(path, due, due); err != nil {
+		return fmt.Errorf("spool: set due time of %s: %w", env.Id, err)
+	}
+	return s.Move(env.Id, "processing", "incoming")
 }
 
 // IncomingDepth returns the number of envelopes waiting in incoming/.

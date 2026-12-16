@@ -413,14 +413,25 @@ from the run in `docs/load-testing.md` 7.7a on the Linux load-test machine.
 temporary-failure path").
 
 **Acceptance Criteria:**
-- [ ] A stage can return a temporary failure. The envelope stays in the spool
+- [x] A stage can return a temporary failure. The envelope stays in the spool
       and is retried with backoff (bounded attempts and age, both config keys
       with defaults), instead of moving to `error/` at the first error.
-- [ ] A permanent failure and an exhausted retry still move it to `error/`,
+- [x] A permanent failure and an exhausted retry still move it to `error/`,
       logged with envelope id and stage, and counted in a metric.
-- [ ] A scanner outage (ClamAV, rspamd) follows its configured failure policy
+- [x] A scanner outage (ClamAV, rspamd) follows its configured failure policy
       unchanged; the retry path does not soften any fail-closed rule.
-- [ ] Tests for each outcome, and a crash during a retry loses no envelope.
+- [x] Tests for each outcome, and a crash during a retry loses no envelope.
+
+**Status (2026-12-16, 57.5):** done. `pipeline.Temporary(err)` marks a
+failure that nothing committed (blob I/O, envelope write, a delivery write
+that never entered the Raft log, the budget ending before the first write);
+everything else stays permanent. A retried envelope stays in `incoming/` with
+its due time as the file time, so the blob GC and an older binary need no
+change; `pipeline.retry` sets 10 attempts, 24 hours, 30 s to 30 min backoff.
+The deliver stage records each destination and SRS relay it has written, so
+a retry does not repeat them; a crash in the middle of the loop is still
+at-least-once. Scanner outages return a verdict, never a temporary error
+(`TestScannerOutageKeepsFailurePolicy`). Rules in `docs/design/mail.md`.
 
 #### US-R2: Restore is tested end to end
 **Size:** S. **Needs:** US-013.
@@ -834,6 +845,11 @@ Not planned:
   messages it missed; skip messages whose indexed state already matches.
 - (US-P2) The catch-up and the start-up rebuild pass no spam score to the
   index (`spam_score` is mapped but no query uses it yet).
+- (US-R1) A store error in the recipient resolver or a preferences read
+  before the first write still drops or skips the recipient; mark those
+  temporary once their callers can tell a missing record from a failed read.
+- (US-R1) A poison message that crashes the process is never counted as an
+  attempt (attempts are counted on failure, not on start).
 - (US-P5) Profile memory with the indexer backed up (needs a gated-indexer
   hook or a Linux machine where the pipeline outpaces the indexer), and on a
   large store; the 3.2 GB case is still unexplained.

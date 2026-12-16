@@ -31,6 +31,13 @@ message QueueEnvelope {
   string dsn_orcpt_type = 23;            // "rfc822" or "utf-8"
   string dsn_orcpt = 24;                 // Decoded original recipient
   string fetch_account = 25;             // Set only by the remote-account fetcher: the account guid
+  // Retry state (docs/design/mail.md, "Temporary failures"). An older binary
+  // ignores these fields and retries the envelope at once without reading
+  // delivered_destinations, so it may deliver a destination twice.
+  uint32 attempts = 26;                  // Failed attempts so far; temporary failures only
+  int64 next_attempt_at = 27;            // Unix seconds; no attempt before this time
+  string last_temp_stage = 28;           // Stage that last failed temporarily
+  repeated string delivered_destinations = 29; // Destinations the deliver stage has written ("rcpt|mailbox", "rcpt|copy:mailbox", "rcpt|booking", "rcpt|srs")
 }
 
 // ForwardRequest is one forward asked for by a rule, attributed to the user
