@@ -6,6 +6,7 @@ import (
 
 	"github.com/bongo-project/bongo/internal/diskusage"
 	"github.com/bongo-project/bongo/internal/observability"
+	"github.com/bongo-project/bongo/internal/web/templates"
 )
 
 // The sampler's first delay and interval. They are variables only so the soak
@@ -75,4 +76,14 @@ func publishDiskUsage(s diskusage.Snapshot) {
 		m["blobs"] = s.Blobs
 	}
 	observability.PublishDiskUsage(m, s.RaftLogEntries, s.SampledAt)
+}
+
+// searchIndexLag is the FSM indexer's lag for the admin dashboard; false on a
+// node without an FSM (edge and agent roles).
+func (a *Agent) searchIndexLag() (templates.IndexLagView, bool) {
+	if a.Raft == nil || a.Raft.FSM == nil {
+		return templates.IndexLagView{}, false
+	}
+	lag := a.Raft.FSM.IndexLag()
+	return templates.IndexLagView{Pending: lag.Pending, Oldest: lag.Oldest, CatchupUsers: lag.CatchupUsers}, true
 }

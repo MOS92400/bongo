@@ -83,14 +83,23 @@ type FSM struct {
 	// nil until StartIndexer is called, and while nil the work runs inline —
 	// so any caller that never starts the worker (every unit test, and any
 	// embedder that wants synchronous indexes) keeps the original behaviour.
-	indexQueue chan *bongov1.RaftCommand
-	// indexDone is closed when the worker returns, so an apply waiting for
-	// queue space never waits for a worker that is gone. Set with indexQueue.
+	indexQueue chan indexItem
+	// indexDone is closed when the worker returns, so an apply never queues
+	// work nothing reads. Set with indexQueue.
 	indexDone chan struct{}
 	indexWG   sync.WaitGroup
 	// indexInflight counts applies in progress plus items queued but not yet
 	// processed, so WaitIdle can tell "drained" from "still working".
+	// A user awaiting a catch-up counts one, until the catch-up is done.
 	indexInflight atomic.Int64
+
+	// catchup tracks the users whose index the full queue could not follow.
+	catchup indexCatchup
+	// catchupWake nudges an idle worker to run a catch-up. Capacity one.
+	catchupWake chan struct{}
+	// indexOldest is the queuedAt (unix nanos) of the oldest command the
+	// worker has taken and not finished, or 0. Local lag metric only.
+	indexOldest atomic.Int64
 
 	// indexFullMu guards the rate limit on the queue-full warning. now is
 	// replaced in tests; nil means time.Now.
@@ -107,7 +116,7 @@ const indexFullWarnInterval = time.Minute
 // noteIndexQueueFull logs the queue-full warning at most once per
 // indexFullWarnInterval; the next line that is logged carries how many were
 // suppressed in between. It runs on the apply goroutine, so it only takes a
-// short mutex. The caller still waits for queue space every time.
+// short mutex.
 func (f *FSM) noteIndexQueueFull(key string) {
 	now := time.Now
 	if f.now != nil {
@@ -124,7 +133,7 @@ func (f *FSM) noteIndexQueueFull(key string) {
 	f.indexFullSuppressed = 0
 	f.indexFullLast = t
 	f.indexFullMu.Unlock()
-	f.logger.Warn("fsm: derived index queue full, waiting for the indexer",
+	f.logger.Warn("fsm: derived index queue full, user marked for catch-up",
 		"depth", indexQueueDepth,
 		"key", key,
 		"suppressed", suppressed,
@@ -133,8 +142,9 @@ func (f *FSM) noteIndexQueueFull(key string) {
 
 // indexQueueDepth bounds the derived-index backlog. Sized generously: the work
 // per item is milliseconds once a user's handles are open, so the queue only
-// fills if indexing genuinely cannot keep up, at which point the apply waits
-// for space (see updateDerivedIndexes).
+// fills if indexing genuinely cannot keep up, at which point the user is
+// marked for a catch-up from Pebble and the apply carries on (see
+// updateDerivedIndexes).
 var indexQueueDepth = 4096 // a var so tests can fill it cheaply
 
 // slowIndexThreshold is the point at which derived indexing is considered
@@ -170,7 +180,7 @@ func (f *FSM) StartIndexer(ctx context.Context) {
 		f.depsMu.Unlock()
 		return
 	}
-	queue := make(chan *bongov1.RaftCommand, indexQueueDepth)
+	queue := make(chan indexItem, indexQueueDepth)
 	done := make(chan struct{})
 	f.indexQueue = queue
 	f.indexDone = done
@@ -178,26 +188,48 @@ func (f *FSM) StartIndexer(ctx context.Context) {
 
 	// The worker closes over `queue` rather than reading f.indexQueue, so it
 	// never touches the guarded field at all.
+	clearLag := observability.SetSearchIndexLagSource(func() (float64, int) {
+		lag := f.IndexLag()
+		return lag.Oldest.Seconds(), lag.CatchupUsers
+	})
 	f.indexWG.Add(1)
 	go func() {
 		defer f.indexWG.Done()
 		defer close(done)
+		defer clearLag()
+		chunks := 0
 		for {
 			select {
 			case <-ctx.Done():
-				// Drain what is already queued before returning: the entries
-				// are committed in Raft, so dropping them would leave the
-				// derived indexes behind until the next rebuild.
+				// Drain what is already queued, and every waiting catch-up,
+				// before returning: the entries are committed in Raft, so
+				// dropping them would leave the derived indexes behind until
+				// the next rebuild.
 				for {
 					select {
-					case cmd := <-queue:
-						f.indexChunk(takeIndexChunk(cmd, queue))
+					case it := <-queue:
+						f.indexChunk(takeIndexChunk(it, queue))
+						continue
 					default:
+					}
+					if !f.catchupOne() && len(queue) == 0 {
 						return
 					}
 				}
-			case cmd := <-queue:
-				f.indexChunk(takeIndexChunk(cmd, queue))
+			case it := <-queue:
+				f.indexChunk(takeIndexChunk(it, queue))
+				// Under constant overload the queue never empties, so
+				// the catch-ups get a share of the worker.
+				if chunks++; chunks >= catchupEveryChunks {
+					chunks = 0
+					if f.catchupOne() {
+						f.wakeCatchup()
+					}
+				}
+			case <-f.catchupWake:
+				if f.catchupOne() {
+					f.wakeCatchup()
+				}
 			}
 		}
 	}()
@@ -215,8 +247,8 @@ const liveBatchBytes = 2 << 20
 // takeIndexChunk returns first plus whatever else is already queued, up to
 // indexChunkMax. It never waits: when the indexer keeps up, a chunk is one
 // command and nothing is delayed.
-func takeIndexChunk(first *bongov1.RaftCommand, queue chan *bongov1.RaftCommand) []*bongov1.RaftCommand {
-	chunk := []*bongov1.RaftCommand{first}
+func takeIndexChunk(first indexItem, queue chan indexItem) []indexItem {
+	chunk := []indexItem{first}
 	for len(chunk) < indexChunkMax {
 		select {
 		case cmd := <-queue:
@@ -286,11 +318,28 @@ func (b *liveMailBatch) add(userID string, doc store.MailIndexDoc) {
 // Order is kept: the batch is flushed before any command that is not a mail
 // put (a delete must not overtake the put it follows), and the commands are
 // counted done only after the flush, so WaitIdle and shutdown wait for it.
-func (f *FSM) indexChunk(chunk []*bongov1.RaftCommand) {
-	for range chunk {
+func (f *FSM) indexChunk(items []indexItem) {
+	for range items {
 		observability.SearchIndexBacklog.Dec()
 	}
-	defer f.indexInflight.Add(-int64(len(chunk)))
+	defer f.indexInflight.Add(-int64(len(items)))
+	f.indexOldest.Store(items[0].queuedAt.UnixNano())
+	defer func() {
+		// The queue holds only newer items now; the next dequeue sets the
+		// oldest again. Empty means caught up.
+		if q, _ := f.indexWorker(); len(q) == 0 {
+			f.indexOldest.Store(0)
+		}
+	}()
+
+	// A catch-up has re-read these users from Pebble since the item was
+	// queued, so it would only replay a possibly outdated state.
+	chunk := make([]*bongov1.RaftCommand, 0, len(items))
+	for _, it := range items {
+		if !f.catchup.stale(it.userID, it.gen) {
+			chunk = append(chunk, it.cmd)
+		}
+	}
 
 	write, queued, ok := batchWriter(f.searchIndexer())
 	if !ok || (len(chunk) == 1 && !queued) {
@@ -357,10 +406,11 @@ var _ raft.FSM = (*FSM)(nil)
 // NewFSM creates a new FSM backed by the given stores.
 func NewFSM(s *store.PebbleStore, blobs *store.BlobStore, meta *store.MetadataManager, logger *slog.Logger) *FSM {
 	return &FSM{
-		store:    s,
-		blobs:    blobs,
-		metadata: meta,
-		logger:   logger,
+		store:       s,
+		blobs:       blobs,
+		metadata:    meta,
+		logger:      logger,
+		catchupWake: make(chan struct{}, 1),
 	}
 }
 
@@ -424,7 +474,7 @@ func (f *FSM) blobSyncer() BlobEnqueuer {
 // indexWorker returns the derived-index queue and the channel closed when its
 // worker returns; both nil until StartIndexer, in which case callers index
 // inline.
-func (f *FSM) indexWorker() (chan *bongov1.RaftCommand, chan struct{}) {
+func (f *FSM) indexWorker() (chan indexItem, chan struct{}) {
 	f.depsMu.RLock()
 	defer f.depsMu.RUnlock()
 	return f.indexQueue, f.indexDone
@@ -750,12 +800,25 @@ func (f *FSM) updateDerivedIndexes(cmd *bongov1.RaftCommand) {
 		return
 	}
 
+	// While the user waits for a catch-up, the catch-up covers this command:
+	// it reads Pebble, where the command is already written.
+	userID := userOfKey(cmd.Key)
+	gen, dirty := f.catchup.state(userID)
+	if dirty {
+		return
+	}
+
 	// The command is retained by the queue, so hand the worker its own copy
 	// rather than a value the caller may reuse or mutate after Apply returns.
-	queued := &bongov1.RaftCommand{
-		Op:    cmd.Op,
-		Key:   append([]byte(nil), cmd.Key...),
-		Value: append([]byte(nil), cmd.Value...),
+	item := indexItem{
+		cmd: &bongov1.RaftCommand{
+			Op:    cmd.Op,
+			Key:   append([]byte(nil), cmd.Key...),
+			Value: append([]byte(nil), cmd.Value...),
+		},
+		userID:   userID,
+		gen:      gen,
+		queuedAt: f.clock(),
 	}
 
 	f.indexInflight.Add(1)
@@ -763,28 +826,24 @@ func (f *FSM) updateDerivedIndexes(cmd *bongov1.RaftCommand) {
 	// ordering between them; a Set of len(queue) from both could land stale.
 	observability.SearchIndexBacklog.Inc()
 	select {
-	case queue <- queued:
+	case queue <- item:
 		return
 	default:
 	}
-	// Backlog full. Wait for space rather than drop or index here: a dropped
-	// update would leave a message unsearchable until the next rebuild, and
-	// the entry is already committed. Indexing here instead, as this did
-	// before, blocks the apply just the same but writes one Bleve segment per
-	// message, which is the cost the worker's batches exist to avoid: in the
-	// mixed-traffic load test the apply path then indexed most mail itself
-	// and delivery fell to about 14 messages/s. Waiting blocks the apply for
-	// one slot while the worker writes a whole batch. Logged as the capacity
-	// signal it is.
-	f.noteIndexQueueFull(string(cmd.Key))
-	select {
-	case queue <- queued:
-	case <-done:
-		// The worker has returned (shutdown), so nothing would take it.
-		observability.SearchIndexBacklog.Dec()
+	// Backlog full. Never wait and never index here: the entry is committed
+	// and already in Pebble, so mark the user and let the worker re-index them
+	// from Pebble (indexCatchup). Waiting held up every writer behind the
+	// apply; indexing here wrote one Bleve segment per message, the cost the
+	// worker's batches exist to avoid. The marked user holds one inflight
+	// unit until the catch-up is done, so WaitIdle and shutdown wait for it.
+	observability.SearchIndexBacklog.Dec()
+	if f.catchup.mark(userID, f.clock()) {
+		// Keeps this apply's unit as the catch-up's.
+		f.wakeCatchup()
+	} else {
 		f.indexInflight.Add(-1)
-		f.runDerivedIndexes(cmd)
 	}
+	f.noteIndexQueueFull(string(cmd.Key))
 }
 
 // workerGone reports whether the index worker has returned. Nothing reads the

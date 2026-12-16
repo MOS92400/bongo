@@ -43,6 +43,16 @@ type SystemHealth struct {
 	// Update is the new-release banner, set only for a global admin and only
 	// after the stored answer was validated again.
 	Update *UpdateBanner
+	// IndexLag is this node's search index lag; nil when the node has no
+	// indexer (edge, agent roles). Counts and ages only, never user ids.
+	IndexLag *IndexLagView
+}
+
+// IndexLagView is how far the derived search index trails what Pebble holds.
+type IndexLagView struct {
+	Pending      int
+	Oldest       time.Duration
+	CatchupUsers int
 }
 
 // DiskUsage is the last disk sample, in allocated bytes per component. The
@@ -393,6 +403,10 @@ templ AdminDashboard(health SystemHealth, email string, require2FA bool, flash s
 										<span class="u-text-muted">{ diskSampledText(ctx, health.Disk) }</span>
 									}
 								</td>
+							</tr>
+							<tr>
+								<th scope="row">{ t(ctx, "admin.searchLag.title") }</th>
+								<td>{ indexLagText(ctx, health.IndexLag) }</td>
 							</tr>
 							<tr>
 								<th scope="row">{ t(ctx, "admin.cluster") }</th>
@@ -1494,6 +1508,18 @@ func diskRows(ctx context.Context, d *DiskUsage) []diskRow {
 		{t(ctx, "admin.disk.raftSnapshots"), formatBytes(d.RaftSnapshots)},
 		{t(ctx, "admin.disk.spool"), formatBytes(d.Spool)},
 	}
+}
+
+// indexLagText says how far the search index trails, or that it is not
+// available on this node.
+func indexLagText(ctx context.Context, l *IndexLagView) string {
+	switch {
+	case l == nil:
+		return t(ctx, "admin.searchLag.unavailable")
+	case l.Pending == 0 && l.CatchupUsers == 0:
+		return t(ctx, "admin.searchLag.caughtUp")
+	}
+	return fmt.Sprintf(t(ctx, "admin.searchLag.detail"), l.Pending, int(l.Oldest.Seconds()), l.CatchupUsers)
 }
 
 // diskSampledText says how long ago the sample was taken, in whole minutes.

@@ -57,6 +57,7 @@ type AdminHandler struct {
 	logger       *slog.Logger
 	storage      storageGate
 	diskUsage    func() (diskusage.Snapshot, bool)
+	indexLag     func() (templates.IndexLagView, bool)
 	acmeStatus   ACMEStatusReader
 	logSink      *LogSink
 	mailboxes    *store.MailboxStore
@@ -209,6 +210,11 @@ func (h *AdminHandler) SetStorageGate(g storageGate) { h.storage = g }
 // directory itself. Nil, as on a node without storage, shows "not yet measured".
 func (h *AdminHandler) SetDiskUsage(get func() (diskusage.Snapshot, bool)) { h.diskUsage = get }
 
+// SetIndexLag installs the getter for this node's search index lag. Nil, as on
+// a node without an indexer, shows "not available". The dashboard is global
+// admin only, and the figures are counts and ages, never user ids.
+func (h *AdminHandler) SetIndexLag(get func() (templates.IndexLagView, bool)) { h.indexLag = get }
+
 // diskUsageView turns the cached sample into the dashboard's view of it.
 func (h *AdminHandler) diskUsageView(now time.Time) *templates.DiskUsage {
 	if h.diskUsage == nil {
@@ -255,6 +261,11 @@ func (h *AdminHandler) Dashboard(w http.ResponseWriter, r *http.Request) {
 	}
 	health.ACME = h.acmeNotice(time.Now())
 	health.Disk = h.diskUsageView(time.Now())
+	if h.indexLag != nil {
+		if v, ok := h.indexLag(); ok {
+			health.IndexLag = &v
+		}
+	}
 
 	// Raft state.
 	if h.raftState != nil {

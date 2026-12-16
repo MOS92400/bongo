@@ -392,3 +392,26 @@ func TestBenchReportRoundTripsThroughCompare(t *testing.T) {
 		t.Error("the agree gate must still flag any difference")
 	}
 }
+
+func TestIndexLagAtEndAndCatchupDrain(t *testing.T) {
+	var rec sampleRecord
+	body := "# TYPE bongo_search_index_backlog gauge\nbongo_search_index_backlog 0\n" +
+		"# TYPE bongo_search_index_oldest_pending_seconds gauge\nbongo_search_index_oldest_pending_seconds 12\n" +
+		"# TYPE bongo_search_index_catchup_users gauge\nbongo_search_index_catchup_users 2\n"
+	if err := parseScrape([]byte(body), &rec); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := indexLagOf(rec), "backlog=0 oldest_pending_seconds=12 catchup_users=2"; got != want {
+		t.Errorf("indexLagOf = %q, want %q", got, want)
+	}
+	if got := indexLagOf(sampleRecord{}); got != "" {
+		t.Errorf("a server without the gauges gave %q, want empty", got)
+	}
+	// A user awaiting a catch-up is not drained even with an empty backlog.
+	if (drainState{Catchup: 2}).empty() {
+		t.Error("two users awaiting a catch-up counted as drained")
+	}
+	if !(drainState{}).empty() {
+		t.Error("an idle server not counted as drained")
+	}
+}

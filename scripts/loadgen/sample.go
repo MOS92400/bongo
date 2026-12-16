@@ -47,6 +47,8 @@ const (
 	// Read by the baseline benchmark only; a report ignores them.
 	metricQueueDepth    = "bongo_queue_depth"
 	metricSearchBacklog = "bongo_search_index_backlog"
+	metricSearchOldest  = "bongo_search_index_oldest_pending_seconds"
+	metricSearchCatchup = "bongo_search_index_catchup_users"
 	metricRaftApply     = "bongo_raft_apply_seconds"
 	metricFSMApply      = "bongo_raft_fsm_apply_seconds"
 	metricSQLiteCommits = "bongo_index_sqlite_commits_total"
@@ -124,8 +126,12 @@ type sampleRecord struct {
 
 	// Gauges and histogram counts the baseline benchmark reads. Absent when
 	// the server does not expose the series.
-	QueueDepth     *float64 `json:"bongo_queue_depth,omitempty"`
-	SearchBacklog  *float64 `json:"bongo_search_index_backlog,omitempty"`
+	QueueDepth    *float64 `json:"bongo_queue_depth,omitempty"`
+	SearchBacklog *float64 `json:"bongo_search_index_backlog,omitempty"`
+	// Search lag: age of the oldest pending index work and the users waiting
+	// for a catch-up from Pebble after the indexer queue overflowed.
+	SearchOldest   *float64 `json:"bongo_search_index_oldest_pending_seconds,omitempty"`
+	SearchCatchup  *float64 `json:"bongo_search_index_catchup_users,omitempty"`
 	RaftApplyCount *float64 `json:"bongo_raft_apply_count,omitempty"`
 	FSMApplyCount  *float64 `json:"bongo_raft_fsm_apply_count,omitempty"`
 	// Commits of the derived indexes (each syncs under the engine's default
@@ -468,6 +474,8 @@ func parseScrape(body []byte, rec *sampleRecord) error {
 	rec.Blobs = scalar(fams[metricBlobs])
 	rec.QueueDepth = scalar(fams[metricQueueDepth])
 	rec.SearchBacklog = scalar(fams[metricSearchBacklog])
+	rec.SearchOldest = scalar(fams[metricSearchOldest])
+	rec.SearchCatchup = scalar(fams[metricSearchCatchup])
 	rec.RaftApplyCount = histCount(fams[metricRaftApply])
 	rec.FSMApplyCount = histCount(fams[metricFSMApply])
 	rec.SQLiteCommits = scalar(fams[metricSQLiteCommits])

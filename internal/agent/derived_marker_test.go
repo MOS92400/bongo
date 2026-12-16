@@ -85,3 +85,25 @@ func TestAgentDerivedIndexMarkerLifecycle(t *testing.T) {
 		t.Error("second clean shutdown left no marker")
 	}
 }
+
+// A search catch-up that is unfinished or failed at shutdown leaves entries
+// Pebble has out of the indexes, so Shutdown must not write the marker: the
+// next start then rebuilds them.
+func TestAgentNoDerivedIndexMarkerWhenCatchUpIncomplete(t *testing.T) {
+	dir := t.TempDir()
+	cfg := config.Defaults()
+	isolatePorts(t, cfg)
+	cfg.Server.Role = "server"
+	cfg.Storage.DataDir = dir
+	a, err := NewAgent(cfg, slog.New(slog.NewTextHandler(&syncBuffer{}, nil)))
+	if err != nil {
+		t.Fatalf("NewAgent: %v", err)
+	}
+	a.indexesCompleteHook = func() bool { return false }
+	if err := a.Shutdown(); err != nil {
+		t.Fatalf("Shutdown: %v", err)
+	}
+	if _, ok, err := cluster.ReadDerivedIndexMarker(dir); err != nil || ok {
+		t.Fatalf("marker after a shutdown with an incomplete catch-up: ok=%v err=%v, want none", ok, err)
+	}
+}

@@ -833,6 +833,50 @@ func (b *BorrowedMailIndex) Flush() error {
 	return nil
 }
 
+// MailIDs returns the id of every mail document in the index, which is the
+// message guid. Contacts and events share the index under prefixed ids and are
+// left out. A catch-up compares the ids with Pebble to find messages deleted
+// while the index was not following.
+func (b *BorrowedMailIndex) MailIDs() ([]string, error) {
+	adv, err := b.idx.Advanced()
+	if err != nil {
+		return nil, fmt.Errorf("opening index reader: %w", err)
+	}
+	r, err := adv.Reader()
+	if err != nil {
+		return nil, fmt.Errorf("opening index reader: %w", err)
+	}
+	defer r.Close()
+	ids, err := r.DocIDReaderAll()
+	if err != nil {
+		return nil, fmt.Errorf("listing index documents: %w", err)
+	}
+	defer ids.Close()
+	var out []string
+	for {
+		internal, err := ids.Next()
+		if err != nil {
+			return nil, fmt.Errorf("listing index documents: %w", err)
+		}
+		if internal == nil {
+			return out, nil
+		}
+		id, err := r.ExternalID(internal)
+		if err != nil {
+			return nil, fmt.Errorf("reading index document id: %w", err)
+		}
+		if strings.HasPrefix(id, "contact:") || strings.HasPrefix(id, "event:") {
+			continue
+		}
+		out = append(out, id)
+	}
+}
+
+// Delete removes a mail document from the index.
+func (b *BorrowedMailIndex) Delete(guid string) error {
+	return b.idx.Delete(guid)
+}
+
 // IndexMail indexes a mail message, with the same document as
 // SearchManager.IndexMail.
 func (b *BorrowedMailIndex) IndexMail(guid, subject, from string, to []string, body string, receivedAt int64, hasAttachment bool, tags []string, spamScore ...float64) error {
