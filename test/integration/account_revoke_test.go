@@ -172,7 +172,7 @@ func TestPOP3SessionEndsWhenAccountDisabled(t *testing.T) {
 
 	email := "pop3revoke@localhost"
 	userID := createPOP3User(t, a, email, "testpass")
-	deliverTestEmail(t, a.SMTP.MXAddr(), email, "POP3-Revoke-Test")
+	deliverTestEmail(t, a, userID, email, "POP3-Revoke-Test")
 
 	c := dialPOP3(t, a.POP3.PlainAddr())
 	c.login(email, "testpass")

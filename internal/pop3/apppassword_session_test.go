@@ -91,7 +91,9 @@ func (e *appSessionEnv) open(t *testing.T, password string) (*testPOP3, *session
 	done := make(chan struct{})
 	go func() { s.handle(); close(done) }()
 	_ = clientConn.SetDeadline(time.Now().Add(10 * time.Second))
-	t.Cleanup(func() { clientConn.Close() })
+	// Wait for the session to end before the store closes: a login still in
+	// its password check would otherwise read a closed Pebble.
+	t.Cleanup(func() { clientConn.Close(); <-done })
 
 	tc := &testPOP3{conn: clientConn, reader: bufio.NewReader(clientConn), t: t}
 	tc.expectOK()

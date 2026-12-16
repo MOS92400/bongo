@@ -134,7 +134,7 @@ func createPOP3User(t *testing.T, a *agent.Agent, email, password string) string
 	return userID
 }
 
-func deliverTestEmail(t *testing.T, smtpAddr, to, subject string) {
+func deliverTestEmail(t *testing.T, a *agent.Agent, userID, to, subject string) {
 	t.Helper()
 	msg := fmt.Sprintf("From: sender@example.com\r\n"+
 		"To: %s\r\n"+
@@ -145,12 +145,30 @@ func deliverTestEmail(t *testing.T, smtpAddr, to, subject string) {
 		"\r\n"+
 		"Hello from POP3 integration test!\r\n", to, subject, subject)
 
-	err := smtplib.SendMail(smtpAddr, nil, "sender@example.com", []string{to}, []byte(msg))
+	before := inboxCount(t, a, userID)
+	err := smtplib.SendMail(a.SMTP.MXAddr(), nil, "sender@example.com", []string{to}, []byte(msg))
 	if err != nil {
 		t.Fatalf("SendMail: %v", err)
 	}
-	// Wait for delivery/raft propagation.
-	time.Sleep(1 * time.Second)
+	// Delivery runs in the pipeline after SMTP accepts; wait until the message
+	// is in the INBOX rather than for a fixed time.
+	deadline := time.Now().Add(30 * time.Second)
+	for inboxCount(t, a, userID) <= before {
+		if time.Now().After(deadline) {
+			t.Fatalf("message %q not delivered to %s within 30s", subject, to)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+// inboxCount is the number of messages in the user's INBOX.
+func inboxCount(t *testing.T, a *agent.Agent, userID string) int {
+	t.Helper()
+	msgs, err := a.Mailboxes.ListMessages(userID, "INBOX")
+	if err != nil {
+		t.Fatalf("ListMessages(INBOX): %v", err)
+	}
+	return len(msgs)
 }
 
 func TestPOP3Authentication(t *testing.T) {
@@ -183,9 +201,9 @@ func TestPOP3MailRetrieval(t *testing.T) {
 
 	pop3Addr := a.POP3.PlainAddr()
 	email := "pop3retr@localhost"
-	createPOP3User(t, a, email, "testpass")
+	userID := createPOP3User(t, a, email, "testpass")
 
-	deliverTestEmail(t, a.SMTP.MXAddr(), email, "POP3-Retrieval-Test")
+	deliverTestEmail(t, a, userID, email, "POP3-Retrieval-Test")
 
 	c := dialPOP3(t, pop3Addr)
 	c.login(email, "testpass")
@@ -254,9 +272,9 @@ func TestPOP3DeleteAndQuit(t *testing.T) {
 
 	pop3Addr := a.POP3.PlainAddr()
 	email := "pop3dele@localhost"
-	createPOP3User(t, a, email, "testpass")
+	userID := createPOP3User(t, a, email, "testpass")
 
-	deliverTestEmail(t, a.SMTP.MXAddr(), email, "POP3-Delete-Test")
+	deliverTestEmail(t, a, userID, email, "POP3-Delete-Test")
 
 	// Session 1: Delete and quit.
 	c := dialPOP3(t, pop3Addr)

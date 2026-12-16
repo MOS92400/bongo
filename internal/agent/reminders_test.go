@@ -1,7 +1,6 @@
 package agent
 
 import (
-	"context"
 	"testing"
 	"time"
 
@@ -22,27 +21,8 @@ func reminderTestAgent(t *testing.T) *Agent {
 	cfg.POP3.Enabled = false
 	cfg.IMAP.Enabled = false
 
-	a, err := NewAgent(cfg, discardLogger())
-	if err != nil {
-		t.Fatalf("NewAgent: %v", err)
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	go func() { done <- a.Run(ctx) }()
-	t.Cleanup(func() {
-		cancel()
-		if err := <-done; err != nil {
-			t.Errorf("Run returned error: %v", err)
-		}
-	})
-	deadline := time.Now().Add(15 * time.Second)
-	for time.Now().Before(deadline) && !a.Ready() {
-		time.Sleep(20 * time.Millisecond)
-	}
-	if !a.Ready() {
-		t.Fatal("agent did not become ready")
-	}
-	return a
+	// startTestAgent retries on fresh ports when another test takes one first.
+	return startTestAgent(t, cfg, discardLogger(), nil, nil, 15*time.Second)
 }
 
 // lastStart is the EventStart of the most recent notification fires saw.
