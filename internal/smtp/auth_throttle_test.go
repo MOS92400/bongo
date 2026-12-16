@@ -146,3 +146,23 @@ func (p *perUserAuth) AuthenticateProtocol(feature, username, password string) (
 	}
 	return id, &bongov1.UserProfile{}, "", nil
 }
+
+// A busy node answers 454 4.7.0 and does not count the attempt against the
+// connection or the source IP.
+func TestAuthBusyIsTemporaryAndNotAFailure(t *testing.T) {
+	b := throttleTestBackend(auth.ErrBusy)
+	s := newSessionForIP(b, "203.0.113.55")
+	for i := range 3 * maxAuthFailures {
+		err := s.AuthPlain("bob@example.com", "pw")
+		se, ok := err.(*gosmtp.SMTPError)
+		if !ok || se.Code != 454 || se.EnhancedCode != (gosmtp.EnhancedCode{4, 7, 0}) {
+			t.Fatalf("attempt %d: %v, want 454 4.7.0", i, err)
+		}
+	}
+	if b.authFail.Blocked("203.0.113.55") {
+		t.Fatal("busy refusals counted against the IP")
+	}
+	if s.authFailures != 0 {
+		t.Fatalf("busy refusals counted against the connection: %d", s.authFailures)
+	}
+}

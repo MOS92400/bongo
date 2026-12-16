@@ -146,7 +146,7 @@ func (e *appEnv) attempt(email, password string) (string, int, error) {
 	e.hashMu.Lock()
 	e.hashes = nil
 	e.hashMu.Unlock()
-	id, _, _, err := e.la.AuthenticateProtocol("imap", email, password)
+	id, _, _, err := e.la.AuthenticateProtocolUncached("imap", email, password)
 	return id, int(e.compare.Load()), err
 }
 

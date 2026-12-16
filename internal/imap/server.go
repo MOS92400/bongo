@@ -41,6 +41,10 @@ type Server struct {
 	connLimit *netx.PerIPLimiter
 	maxConn   int
 
+	// handshakes caps concurrent implicit-TLS handshakes on port 993; nil
+	// means uncapped (SetTLSHandshakeGate, before Listen).
+	handshakes *netx.HandshakeGate
+
 	// quota is read when each session is created, so SetQuotaChecker takes
 	// effect for connections accepted after the call, even after Listen.
 	quota atomic.Pointer[quotaChecker]
@@ -213,6 +217,10 @@ func (s *Server) SetNamespacePrefixes(otherUsers, shared string) {
 	s.namespaces.Store(&ns)
 }
 
+// SetTLSHandshakeGate caps concurrent implicit-TLS handshakes on port 993.
+// Call before Listen.
+func (s *Server) SetTLSHandshakeGate(g *netx.HandshakeGate) { s.handshakes = g }
+
 // SetConnectionLimits sets the per-listener concurrent connection cap and the
 // per-IP cap. maxConn <= 0 falls back to the default; maxPerIP <= 0 disables
 // the per-IP cap. Call before Listen.
@@ -249,7 +257,8 @@ func (s *Server) Listen(addr, addrTLS string, tlsCfg *tls.Config, proxyProtocol 
 		}
 		// PROXY header must be read before the TLS handshake, so wrap the raw
 		// listener first and layer TLS on top.
-		s.tlsListener = tls.NewListener(netx.LimitPerIP(netx.MaybeProxyProtocol(netutil.LimitListener(rawTLS, s.maxConn), proxyProtocol, trust, netx.WithRejectLogger(s.logger)), s.connLimit, netx.WithConnMetrics(conns.Open, conns.Accepted)), tlsCfg)
+		tlsInner := netx.LimitPerIP(netx.MaybeProxyProtocol(netutil.LimitListener(rawTLS, s.maxConn), proxyProtocol, trust, netx.WithRejectLogger(s.logger)), s.connLimit, netx.WithConnMetrics(conns.Open, conns.Accepted))
+		s.tlsListener = netx.NewTLSListener(tlsInner, tlsCfg, s.handshakes, observability.ProtocolIMAP)
 		s.logger.Info("imaps: listening", "addr", s.tlsListener.Addr(), "max_conn", s.maxConn, "max_per_ip", s.connLimit.Max())
 	}
 

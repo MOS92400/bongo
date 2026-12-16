@@ -48,6 +48,9 @@ type Config struct {
 	AgentServer *AgentConfig    `hcl:"agent_server,block" mapstructure:"agent_server"`
 	// LDAPDirectory is a pointer block: nil means no LDAP directory listener.
 	LDAPDirectory *LDAPDirectoryConfig `hcl:"ldap_directory,block" mapstructure:"ldap_directory"`
+	// Limits is a pointer block: nil means every limit takes its derived
+	// default. An older binary rejects the block.
+	Limits *LimitsConfig `hcl:"limits,block" mapstructure:"limits"`
 }
 
 // ServerConfig defines the server identity and network binding.
@@ -1281,6 +1284,9 @@ func (c *Config) Validate() error {
 		return err
 	}
 	if err := c.validateUpdateCheck(); err != nil {
+		return err
+	}
+	if err := c.validateLimits(); err != nil {
 		return err
 	}
 

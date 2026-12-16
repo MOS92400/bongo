@@ -116,6 +116,9 @@ type Agent struct {
 
 	// proxyTrust is the shared PROXY/X-Forwarded-* trust set (see installProxyTrust).
 	proxyTrust *netx.TrustedProxies
+	// tlsHandshakes caps concurrent implicit-TLS handshakes on the IMAP, POP3
+	// and SMTP submissions listeners (limits.tls_handshake_concurrency).
+	tlsHandshakes *netx.HandshakeGate
 
 	Config *config.Config
 
@@ -644,6 +647,12 @@ func NewAgent(cfg *config.Config, logger *slog.Logger) (*Agent, error) {
 
 	// Create local authenticator.
 	a.Auth = auth.NewLocalAuth(pebbleStore, metaMgr)
+	// Concurrent password checks and implicit-TLS handshakes are capped per
+	// node (limits block, docs/design/auth.md "Concurrency caps").
+	auth.SetAuthLimit(cfg.AuthSlots(), cfg.AuthWait())
+	a.tlsHandshakes = netx.NewHandshakeGate(cfg.TLSHandshakeSlots(), cfg.TLSHandshakeWait())
+	logger.Info("login limits", "auth_concurrency", cfg.AuthSlots(), "auth_wait", cfg.AuthWait(),
+		"tls_handshake_concurrency", cfg.TLSHandshakeSlots(), "tls_handshake_wait", cfg.TLSHandshakeWait())
 
 	// Start Raft for server and dev roles (edge nodes don't participate in consensus).
 	if cfg.Server.Role == "server" || cfg.Server.Role == "dev" {
@@ -2756,6 +2765,7 @@ func (a *Agent) Run(ctx context.Context) error {
 		a.IMAP.SetACLStore(a.ACL)
 		a.wireIMAPSharing(sharedResolver)
 		a.IMAP.SetConnectionLimits(a.Config.IMAP.MaxConnections, a.Config.IMAP.MaxConnectionsPerIP)
+		a.IMAP.SetTLSHandshakeGate(a.tlsHandshakes)
 		a.IMAP.SetNamespacePrefixes(a.Config.IMAP.OtherUsersPrefix, a.Config.IMAP.SharedPrefix)
 		if err := a.IMAP.Listen(plainAddr, tlsAddr, tlsCfg, a.Config.IMAP.ProxyProtocol, a.proxyTrust); err != nil {
 			return fmt.Errorf("imap listen: %w", err)
@@ -2792,6 +2802,7 @@ func (a *Agent) Run(ctx context.Context) error {
 		pop3TlsAddr := net.JoinHostPort(a.Config.Server.BindAddr, strconv.Itoa(pop3TLSPort))
 
 		a.POP3.SetConnectionLimits(a.Config.POP3.MaxConnections, a.Config.POP3.MaxConnectionsPerIP)
+		a.POP3.SetTLSHandshakeGate(a.tlsHandshakes)
 		if err := a.POP3.Listen(pop3PlainAddr, pop3TlsAddr, a.Config.POP3.ProxyProtocol, a.proxyTrust); err != nil {
 			return fmt.Errorf("pop3 listen: %w", err)
 		}
@@ -5899,6 +5910,12 @@ func davBasicAuth(w http.ResponseWriter, r *http.Request, authn *auth.LocalAuth,
 	// verified in the last five minutes; every other check, and the limiter
 	// here, still runs on every request (docs/design/auth.md).
 	userID, _, appPassword, err := authn.AuthenticateDAV(username, password)
+	if errors.Is(err, auth.ErrBusy) {
+		// No verdict on the credential: no limiter failure.
+		w.Header().Set("Retry-After", "5")
+		http.Error(w, "Server busy, try again later", http.StatusServiceUnavailable)
+		return "", false
+	}
 	if err != nil {
 		if limiter.Fail(ip, username) {
 			logger.Warn("dav: basic auth locked out after repeated failures", "ip", ip)
@@ -6198,6 +6215,7 @@ func (a *Agent) newSMTPServer(backend *bongosmtp.Backend, isDev bool) *bongosmtp
 	}
 	srv := bongosmtp.NewServer(&a.Config.SMTP, a.Config.Server.BindAddr, backend, isDev, a.logger, opts...)
 	srv.SetTrustedProxies(a.proxyTrust)
+	srv.SetTLSHandshakeGate(a.tlsHandshakes)
 	a.certs.register(srv.CertHolder())
 	return srv
 }

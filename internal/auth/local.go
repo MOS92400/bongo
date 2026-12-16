@@ -50,9 +50,9 @@ type LocalAuth struct {
 	mailboxes MailboxEnsurer
 	// provLocks serialise auto-provisioning of one address on this node.
 	provLocks [64]sync.Mutex
-	// davVerified caches successful bcrypt comparisons for AuthenticateDAV
-	// only (davcache.go); nil means no cache.
-	davVerified *verifiedCache
+	// verified caches successful bcrypt comparisons for the protocol logins
+	// (IMAP, POP3, SMTP submission, DAV; davcache.go); nil means no cache.
+	verified *verifiedCache
 }
 
 // SetAppPasswords enables app passwords on the protocol path. Call it before
@@ -80,7 +80,7 @@ func CheckStanding(profile *bongov1.UserProfile) error {
 
 // NewLocalAuth creates a new LocalAuth authenticator.
 func NewLocalAuth(s KeyGetter, metadata *store.MetadataManager) *LocalAuth {
-	return &LocalAuth{store: s, metadata: metadata, davVerified: newVerifiedCache()}
+	return &LocalAuth{store: s, metadata: metadata, verified: newVerifiedCache()}
 }
 
 // Authenticate checks the username/password against the stored profile.
@@ -106,7 +106,7 @@ func (a *LocalAuth) AuthenticateProfile(username, password string) (string, *bon
 	if !verified {
 		entry, err := a.verifyPassword(profile, password)
 		if err != nil {
-			return "", nil, ErrBadCredentials
+			return "", nil, busyOr(err)
 		}
 		if entry != nil {
 			if err := a.syncAdmin(userID, profile, entry.Admin); err != nil {
@@ -136,7 +136,10 @@ func (a *LocalAuth) AuthenticateProfile(username, password string) (string, *bon
 func (a *LocalAuth) resolveLogin(username, password string) (userID string, profile *bongov1.UserProfile, verified bool, err error) {
 	userID, lerr := a.lookupUserID(username)
 	if lerr != nil {
-		id, p := a.provisionOnLogin(username, password)
+		id, p, perr := a.provisionOnLogin(username, password)
+		if perr != nil {
+			return "", nil, false, perr
+		}
 		if p == nil {
 			return "", nil, false, ErrBadCredentials
 		}
@@ -145,7 +148,9 @@ func (a *LocalAuth) resolveLogin(username, password string) (userID string, prof
 	data, gerr := a.store.Get([]byte(fmt.Sprintf("/user/%s/profile", userID)))
 	if gerr != nil {
 		// Equalize timing with the valid-user path (see dummyBcryptHash).
-		_ = compareHash(dummyBcryptHash, []byte(password))
+		if err := compareDummy(password); err != nil {
+			return "", nil, false, err
+		}
 		return "", nil, false, ErrBadCredentials
 	}
 	profile = &bongov1.UserProfile{}
@@ -163,8 +168,10 @@ func (a *LocalAuth) resolveLogin(username, password string) (userID string, prof
 // re-authentication, accept the account password only and stay the
 // restrictive default for any call site not moved here.
 //
-// Every branch costs exactly one bcrypt comparison (AuthenticateDAV: at most
-// one, see there), so an attempt does not
+// Every branch costs at most one bcrypt comparison (none on a verified-cache
+// hit, see davcache.go), taken from the node-wide gate (gate.go): when no slot
+// is free within the wait, every branch returns ErrBusy, never
+// ErrBadCredentials, so an attempt does not
 // reveal whether the user exists, has app passwords, or matched a lookup id:
 //   - unknown user or missing profile: the dummy hash;
 //   - password not shaped like an app password: the account hash;
@@ -187,23 +194,29 @@ func (a *LocalAuth) resolveLogin(username, password string) (userID string, prof
 // old session would then count as live. It stays the same user, so this is
 // accepted rather than compared by hash.
 func (a *LocalAuth) AuthenticateProtocol(feature, username, password string) (string, *bongov1.UserProfile, string, error) {
+	return a.authenticateProtocol(feature, username, password, a.verified)
+}
+
+// AuthenticateProtocolUncached is AuthenticateProtocol that always pays the
+// bcrypt comparison (or the directory bind). The LDAP directory listener uses
+// it: a bind is a fresh credential check by definition and must not ride on a
+// cache entry another protocol filled.
+func (a *LocalAuth) AuthenticateProtocolUncached(feature, username, password string) (string, *bongov1.UserProfile, string, error) {
 	return a.authenticateProtocol(feature, username, password, nil)
 }
 
 // AuthenticateDAV is AuthenticateProtocol for CalDAV/CardDAV Basic auth
 // (store.FeatureDAV), whose clients resend the credential on every request.
-// It differs in one respect: a local account password or app password that
-// verified against the same stored hash within the last five minutes skips the
-// bcrypt comparison (verifiedCache). Every other check runs as in
-// AuthenticateProtocol. It is a separate entry point rather than a test on the
-// feature name because the LDAP directory listener also authenticates with
-// store.FeatureDAV and must keep paying the comparison.
+// A local account password or app password that verified against the same
+// stored hash within the last five minutes skips the bcrypt comparison
+// (verifiedCache); every protocol login shares that cache, and every other
+// check runs as in AuthenticateProtocol.
 func (a *LocalAuth) AuthenticateDAV(username, password string) (string, *bongov1.UserProfile, string, error) {
-	return a.authenticateProtocol(store.FeatureDAV, username, password, a.davVerified)
+	return a.authenticateProtocol(store.FeatureDAV, username, password, a.verified)
 }
 
-// authenticateProtocol implements both entry points; cache is nil except for
-// AuthenticateDAV.
+// authenticateProtocol implements the entry points; cache is nil for the
+// uncached one.
 func (a *LocalAuth) authenticateProtocol(feature, username, password string, cache *verifiedCache) (string, *bongov1.UserProfile, string, error) {
 	userID, profile, verified, err := a.resolveLogin(username, password)
 	if err != nil {
@@ -221,11 +234,13 @@ func (a *LocalAuth) authenticateProtocol(feature, username, password string, cac
 		switch {
 		case rerr != nil || (found && len(rec.PasswordHash) == 0):
 			a.apps.logger.Warn("app password record unreadable", "user_id", userID, "lookup", id)
-			_ = compareHash(dummyBcryptHash, []byte(password))
+			if err := compareDummy(password); err != nil {
+				return "", nil, "", err
+			}
 			return "", nil, "", ErrBadCredentials
 		case found:
-			if compareVerified(cache, userID, credAppPassword, id, rec.PasswordHash, secret) != nil {
-				return "", nil, "", ErrBadCredentials
+			if err := compareVerified(cache, userID, credAppPassword, id, rec.PasswordHash, rec.PasswordHash, secret); err != nil {
+				return "", nil, "", busyOr(err)
 			}
 			used = rec
 			// The directory is not asked for the password, but a user it
@@ -234,13 +249,13 @@ func (a *LocalAuth) authenticateProtocol(feature, username, password string, cac
 				return "", nil, "", ErrBadCredentials
 			}
 		default:
-			if a.verifyProtocolPassword(cache, userID, profile, password) != nil {
-				return "", nil, "", ErrBadCredentials
+			if err := a.verifyProtocolPassword(cache, userID, profile, password); err != nil {
+				return "", nil, "", err
 			}
 		}
 	default:
-		if a.verifyProtocolPassword(cache, userID, profile, password) != nil {
-			return "", nil, "", ErrBadCredentials
+		if err := a.verifyProtocolPassword(cache, userID, profile, password); err != nil {
+			return "", nil, "", err
 		}
 	}
 
@@ -284,8 +299,11 @@ func (a *LocalAuth) verifyProtocolPassword(cache *verifiedCache, userID string, 
 		_, err := a.verifyPassword(profile, password)
 		return err
 	}
-	if compareVerified(cache, userID, credAccount, "", profile.PasswordHash, password) != nil {
-		return ErrBadCredentials
+	// The entry is bound to the stored hash and the protocol epoch, so a
+	// password change or a flip of require_app_passwords ends it.
+	binding := append(append([]byte{}, profile.PasswordHash...), ProtocolEpoch(profile)...)
+	if err := compareVerified(cache, userID, credAccount, "", profile.PasswordHash, binding, password); err != nil {
+		return busyOr(err)
 	}
 	return nil
 }
@@ -437,4 +455,14 @@ func ProtocolEpoch(p *bongov1.UserProfile) string {
 		material = append(append([]byte{}, p.PasswordHash...), "require-app-passwords"...)
 	}
 	return security.SessionEpoch(material, nil, false, 0)
+}
+
+// compareDummy is the equalising comparison of the paths that have no hash to
+// check. It returns ErrBusy when the gate has no slot, so an unknown user
+// is told the same as a known one.
+func compareDummy(password string) error {
+	if err := compareGated(dummyBcryptHash, []byte(password)); errors.Is(err, ErrBusy) {
+		return ErrBusy
+	}
+	return nil
 }

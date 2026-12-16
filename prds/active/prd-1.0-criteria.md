@@ -310,10 +310,10 @@ but its index backlog never exceeded 5, so no drained-backlog check yet.
 **Size:** M. **Needs:** US-P1.
 
 **Acceptance Criteria:**
-- [ ] Concurrent password checks (bcrypt) and TLS handshakes are capped per
+- [x] Concurrent password checks (bcrypt) and TLS handshakes are capped per
       node; an attempt over the cap waits a bounded time and is then refused
       early with the protocol's temporary error, instead of timing out.
-- [ ] A successful login is cached for a short time per account and
+- [x] A successful login is cached for a short time per account and
       credential (a keyed hash, never the password, in memory only), so an
       IMAP client opening several connections pays bcrypt once; the cache
       ends on a password change, an app-password revoke, a disabled account
@@ -333,6 +333,14 @@ login cache covers DAV only (`AuthenticateDAV`), not IMAP; the bcrypt cost
 stays at `bcrypt.DefaultCost` (decision recorded above); the 25,000
 step peaked at 13,675 connections with timeouts
 (`docs/design/load-test-results-v0.19.md`).
+
+**Status (2026-12-16, 57.2):** the caps and the login cache are in (new
+`limits` block, `docs/performance.md`; rules in `docs/design/auth.md`). A
+saturated node answers busy the same way for every login, unknown users
+included, and busy never counts as a failed login. The handshake cap reads
+the ClientHello before taking a slot, and one source holds at most a quarter
+of the slots. The 25,000-connection step is not yet measured: the operator
+runs section 7.4a of `docs/load-testing.md` on the load-test VMs.
 
 #### US-P4: Startup and background work do not open every account
 **Size:** S.
@@ -798,6 +806,16 @@ Not planned:
   a higher size threshold) before the default is reconsidered.
 - (US-S5) Measure compression on a real mail corpus and at medium scale; the
   54% is synthetic text, and the bench's own mix saved 16.4%.
+- (US-P3) The verified-credential cache holds a fixed 65,536 entries (about
+  10 MiB), not a configurable or derived bound.
+- (US-P3) loadgen classes a handshake-cap close on implicit TLS as
+  `refused_or_closed`, the same as the connection limit; only the server
+  metric `bongo_tls_handshake_refused_total` tells them apart.
+- (US-P3) The web re-auth check and the TOTP backup-code compares do not go
+  through the password-check cap (both sit behind a session).
+- (US-P3) The per-source handshake share (a quarter of the slots) is fixed;
+  a deployment behind a TCP load balancer without PROXY protocol gets a
+  quarter of the handshake capacity.
 - (v0.19 verification) Older bulk action log lines in
   `internal/web/handlers/mail.go` still log folder names; log a count or an id.
 - (v0.19 verification) Running a filter on existing mail has no

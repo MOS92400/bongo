@@ -72,17 +72,21 @@ func (a *LocalAuth) AdminManagedByDirectory() bool {
 // protocol gains a new reply (the cause is logged by ldapauth).
 func (a *LocalAuth) verifyPassword(profile *bongov1.UserProfile, password string) (*ldapauth.Entry, error) {
 	if profile.AuthSource != AuthSourceLDAP {
-		if err := compareHash(profile.PasswordHash, []byte(password)); err != nil {
-			return nil, ErrBadCredentials
+		if err := compareGated(profile.PasswordHash, []byte(password)); err != nil {
+			return nil, busyOr(err)
 		}
 		return nil, nil
 	}
 	if a.dir == nil {
-		_ = compareHash(dummyBcryptHash, []byte(password))
+		if err := compareDummy(password); err != nil {
+			return nil, err
+		}
 		return nil, ErrBadCredentials
 	}
 	entry, err := a.dir.Verify(profile.Email, password)
-	_ = compareHash(dummyBcryptHash, []byte(password))
+	if derr := compareDummy(password); derr != nil {
+		return nil, derr
+	}
 	if err != nil {
 		return nil, ErrBadCredentials
 	}
@@ -207,27 +211,29 @@ func CreateDirectoryUser(applier RaftApplier, metadata *store.MetadataManager, e
 // accounts; two nodes can still race (the second address write loses and
 // compensates) and a follower has no way to forward, so its write fails and
 // the login fails closed.
-func (a *LocalAuth) provisionOnLogin(username, password string) (string, *bongov1.UserProfile) {
+func (a *LocalAuth) provisionOnLogin(username, password string) (id string, prof *bongov1.UserProfile, err error) {
 	spent := false
 	defer func() {
 		if !spent {
-			_ = compareHash(dummyBcryptHash, []byte(password))
+			if berr := compareDummy(password); berr != nil {
+				id, prof, err = "", nil, berr
+			}
 		}
 	}()
 	if a.dir == nil || !a.dir.AutoProvision() || a.applier == nil {
-		return "", nil
+		return "", nil, nil
 	}
 	login, err := ldapauth.NormaliseLogin(username)
 	if err != nil {
-		return "", nil
+		return "", nil, nil
 	}
 	if !a.addressUnused(login) || !a.hostedDomain(login) {
-		return "", nil
+		return "", nil, nil
 	}
 
 	entry, verr := a.dir.Verify(login, password)
 	if verr != nil {
-		return "", nil
+		return "", nil, nil
 	}
 
 	lock := a.provisionLock(login)
@@ -237,13 +243,13 @@ func (a *LocalAuth) provisionOnLogin(username, password string) (string, *bongov
 	userID, lerr := a.lookupUserID(login)
 	if lerr != nil {
 		if !a.addressUnused(login) {
-			return "", nil
+			return "", nil, nil
 		}
 		userID, lerr = CreateDirectoryUser(a.applier, a.metadata, login, entry.DisplayName,
 			a.dir.AdminGroupConfigured() && entry.Admin)
 		if lerr != nil {
 			authLogger().Warn("ldap: provisioning failed", "user_id", userID, "domain", domainOfAddress(login))
-			return "", nil
+			return "", nil, nil
 		}
 		authLogger().Info("ldap: account provisioned", "user_id", userID, "domain", domainOfAddress(login))
 		// Best-effort: the account exists either way, and the web login
@@ -256,18 +262,20 @@ func (a *LocalAuth) provisionOnLogin(username, password string) (string, *bongov
 	}
 	data, gerr := a.store.Get([]byte(fmt.Sprintf("/user/%s/profile", userID)))
 	if gerr != nil {
-		return "", nil
+		return "", nil, nil
 	}
 	profile := &bongov1.UserProfile{}
 	if proto.Unmarshal(data, profile) != nil || profile.AuthSource != AuthSourceLDAP {
 		// An account created by someone else in the race window is not
 		// ours to log in with a directory password.
-		return "", nil
+		return "", nil, nil
 	}
 	// The one bcrypt comparison this path owes.
-	_ = compareHash(dummyBcryptHash, []byte(password))
 	spent = true
-	return userID, profile
+	if err := compareDummy(password); err != nil {
+		return "", nil, err
+	}
+	return userID, profile, nil
 }
 
 // addressUnused reports whether nothing holds login: no user row of any

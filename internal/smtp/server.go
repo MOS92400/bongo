@@ -587,6 +587,12 @@ func (s *Session) AuthPlain(username, password string) error {
 	}
 
 	userID, profile, appPassword, err := s.backend.auth.AuthenticateProtocol(store.FeatureSubmission, username, password)
+	if errors.Is(err, auth.ErrBusy) {
+		// No verdict on the credential: not a failure for this connection or
+		// the IP limiter.
+		s.logger.Debug("smtp: auth refused, server busy", "ip", s.remoteIP)
+		return errAuthBusy
+	}
 	if err != nil {
 		s.authFailures++
 		s.backend.authFail.Fail(ip, username)
@@ -630,6 +636,7 @@ func (s *Session) AuthPlain(username, password string) error {
 var (
 	errAuthBadCredentials = &gosmtp.SMTPError{Code: 535, EnhancedCode: gosmtp.EnhancedCode{5, 7, 8}, Message: "Authentication credentials invalid"}
 	errAuthTemporary      = &gosmtp.SMTPError{Code: 454, EnhancedCode: gosmtp.EnhancedCode{4, 7, 0}, Message: "Temporary authentication failure"}
+	errAuthBusy           = &gosmtp.SMTPError{Code: 454, EnhancedCode: gosmtp.EnhancedCode{4, 7, 0}, Message: "Server busy; try again later"}
 )
 
 // Compile-time assertion that Session satisfies go-smtp's AuthSession add-on
@@ -1639,8 +1646,12 @@ type Server struct {
 	trustedProxies *netx.TrustedProxies
 	logger         *slog.Logger
 
-	mxListener          net.Listener
-	subListener         net.Listener
+	mxListener  net.Listener
+	subListener net.Listener
+	// handshakes caps concurrent implicit-TLS handshakes on port 465 only:
+	// MX (port 25) and submission STARTTLS are never capped, because refusing
+	// STARTTLS on the MX delays inbound mail. nil means uncapped.
+	handshakes          *netx.HandshakeGate
 	submissionsListener net.Listener
 }
 
@@ -1844,6 +1855,10 @@ func (s *Server) CertHolder() *security.CertHolder { return s.certHolder }
 // (server.trusted_proxies). Call before Listen. nil trusts nobody.
 func (s *Server) SetTrustedProxies(t *netx.TrustedProxies) { s.trustedProxies = t }
 
+// SetTLSHandshakeGate caps concurrent implicit-TLS handshakes on the
+// submissions port. Call before Listen.
+func (s *Server) SetTLSHandshakeGate(g *netx.HandshakeGate) { s.handshakes = g }
+
 // Listen binds the MX, submission and (when enabled) implicit-TLS submission
 // ports. Call Serve() after to start handling. Every listener is wrapped with a
 // global concurrent-connection cap to bound goroutine/memory use under a
@@ -1905,7 +1920,7 @@ func (s *Server) Listen() error {
 		// PROXY goes before TLS: the header is plaintext ahead of the handshake.
 		tlsl = netx.MaybeProxyProtocol(tlsl, s.proxyProtocol, s.trustedProxies, netx.WithRejectLogger(s.logger))
 		tlsl = netx.CountConns(tlsl, subConns.Open, subConns.Accepted)
-		s.submissionsListener = tls.NewListener(tlsl, s.submissionsTLS)
+		s.submissionsListener = netx.NewTLSListener(tlsl, s.submissionsTLS, s.handshakes, observability.ProtocolSubmission)
 		s.logger.Info("smtp: listening", "mx", s.mxListener.Addr(), "submission", s.subListener.Addr(),
 			"submissions", s.submissionsListener.Addr(), "max_conn", s.maxConn, "proxy_protocol", s.proxyProtocol)
 		return nil

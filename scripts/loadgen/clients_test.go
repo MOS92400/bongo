@@ -873,6 +873,7 @@ func TestClassifyErrors(t *testing.T) {
 		"login no":      {&imap.Error{Type: imap.StatusResponseTypeNo, Text: "nope"}, true, classAuth},
 		"select no":     {&imap.Error{Type: imap.StatusResponseTypeNo}, false, classProtocol},
 		"bad":           {&imap.Error{Type: imap.StatusResponseTypeBad}, false, classProtocol},
+		"busy at login": {&imap.Error{Type: imap.StatusResponseTypeNo, Code: imap.ResponseCodeUnavailable}, true, classTemporaryRefusal},
 		"auth code":     {&imap.Error{Type: imap.StatusResponseTypeNo, Code: imap.ResponseCodeAuthenticationFailed}, false, classAuth},
 		"timeout":       {errIMAPTimeout, false, classTimeout},
 		"closed":        {errServerClosed, false, classRefusedOrClosed},

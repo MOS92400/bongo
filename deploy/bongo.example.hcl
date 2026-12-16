@@ -940,6 +940,28 @@ telemetry {
 
 
 # -----------------------------------------------------------------------------
+# limits — caps on concurrent password checks and TLS handshakes
+# -----------------------------------------------------------------------------
+#
+# Optional; every key defaults to a value derived from the CPU count, so the
+# caps are on without this block. A reconnect wave costs a TLS handshake and a
+# bcrypt comparison per login. Past the cap a login waits at most the wait
+# below, then is refused with the protocol's temporary error (IMAP NO
+# [UNAVAILABLE], POP3 -ERR [SYS/TEMP], SMTP 454 4.7.0, DAV and web 503), which
+# is never counted as a failed login. On the implicit-TLS ports (993, 995, 465)
+# an over-cap connection is closed before the handshake. STARTTLS handshakes
+# and SMTP port 25 are not capped. 0 or an empty string derives the default.
+# Every key needs a restart, and an older node rejects the block, so upgrade
+# every node first. See docs/performance.md and docs/design/auth.md.
+# limits {
+#   auth_concurrency         = 0      # password checks at once; 0 = GOMAXPROCS, 1 to 4096
+#   auth_wait                = "3s"   # wait for a slot; above 0, at most 30s
+#   tls_handshake_concurrency = 0     # implicit-TLS handshakes at once; 0 = 2 x GOMAXPROCS
+#   tls_handshake_wait       = "3s"
+# }
+
+
+# -----------------------------------------------------------------------------
 # agent_server — role "agent": how this agent reaches its server. Role "server":
 # enabled and port accept agent registrations (registration only).
 # -----------------------------------------------------------------------------

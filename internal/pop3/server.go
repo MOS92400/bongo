@@ -44,6 +44,10 @@ type Server struct {
 	// listener (netutil.LimitListener), matching SMTP and IMAP.
 	connLimit *netx.PerIPLimiter
 	maxConn   int
+
+	// handshakes caps concurrent implicit-TLS handshakes on port 995; nil
+	// means uncapped (SetTLSHandshakeGate, before Listen).
+	handshakes *netx.HandshakeGate
 }
 
 // NewServer creates a new POP3 server.
@@ -70,6 +74,10 @@ func NewServer(
 		maxConn:     netx.DefaultMaxConnections,
 	}
 }
+
+// SetTLSHandshakeGate caps concurrent implicit-TLS handshakes on port 995.
+// Call before Listen.
+func (s *Server) SetTLSHandshakeGate(g *netx.HandshakeGate) { s.handshakes = g }
 
 // SetConnectionLimits sets the per-listener concurrent connection cap and the
 // per-IP cap. maxConn <= 0 falls back to the default; maxPerIP <= 0 disables
@@ -104,7 +112,8 @@ func (s *Server) Listen(plainAddr, tlsAddr string, proxyProtocol bool, trust *ne
 			return fmt.Errorf("pop3s listen %s: %w", tlsAddr, err)
 		}
 		// PROXY header must be read before the TLS handshake.
-		s.tlsListener = tls.NewListener(netx.LimitPerIP(netx.MaybeProxyProtocol(netutil.LimitListener(rawTLS, s.maxConn), proxyProtocol, trust, netx.WithRejectLogger(s.logger)), s.connLimit, netx.WithConnMetrics(conns.Open, conns.Accepted)), s.tlsCfg)
+		tlsInner := netx.LimitPerIP(netx.MaybeProxyProtocol(netutil.LimitListener(rawTLS, s.maxConn), proxyProtocol, trust, netx.WithRejectLogger(s.logger)), s.connLimit, netx.WithConnMetrics(conns.Open, conns.Accepted))
+		s.tlsListener = netx.NewTLSListener(tlsInner, s.tlsCfg, s.handshakes, observability.ProtocolPOP3)
 		s.logger.Info("pop3s: listening", "addr", s.tlsListener.Addr(), "max_conn", s.maxConn, "max_per_ip", s.connLimit.Max())
 	}
 

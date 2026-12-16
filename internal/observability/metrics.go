@@ -256,3 +256,23 @@ var VacationRepliesTotal = factory.NewCounterVec(
 	},
 	[]string{"result"},
 )
+
+// AuthBusy counts password checks refused because every comparison slot stayed
+// taken for the whole wait (limits.auth_concurrency). Each one was answered
+// with the protocol's temporary error, never as a failed login.
+var AuthBusy = factory.NewCounter(
+	prometheus.CounterOpts{
+		Name: "bongo_auth_busy_total",
+		Help: "Password checks refused with a temporary error because no comparison slot was free within limits.auth_wait.",
+	},
+)
+
+// TLSHandshakeRefused counts implicit-TLS connections closed before the
+// handshake because no handshake slot was free within limits.tls_handshake_wait.
+var TLSHandshakeRefused = factory.NewCounterVec(
+	prometheus.CounterOpts{
+		Name: "bongo_tls_handshake_refused_total",
+		Help: "Implicit-TLS connections closed unhandshaken because no handshake slot was free in time, by protocol (imap, pop3, submission).",
+	},
+	[]string{"protocol"},
+)

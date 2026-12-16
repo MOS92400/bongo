@@ -71,7 +71,7 @@ func (c *fakeClock) advance(d time.Duration) {
 
 func (e *appEnv) clock() *fakeClock {
 	c := &fakeClock{t: time.Date(2026, 12, 8, 9, 0, 0, 0, time.UTC)}
-	e.la.davVerified.now = c.now
+	e.la.verified.now = c.now
 	return c
 }
 
@@ -91,7 +91,7 @@ func TestDAVCacheSkipsRepeatComparison(t *testing.T) {
 	for range 3 {
 		e.mustDAV(t, "a@example.com", "pw", 0)
 	}
-	if n := e.la.davVerified.len(); n != 1 {
+	if n := e.la.verified.len(); n != 1 {
 		t.Fatalf("cache holds %d entries, want 1", n)
 	}
 }
@@ -112,7 +112,7 @@ func TestDAVCacheNeverCachesFailure(t *testing.T) {
 	for range 3 {
 		e.mustRefuseDAV(t, "a@example.com", "nope", 1)
 	}
-	if n := e.la.davVerified.len(); n != 0 {
+	if n := e.la.verified.len(); n != 0 {
 		t.Fatalf("a failure left %d cache entries", n)
 	}
 }
@@ -197,7 +197,7 @@ func TestDAVCacheRefusalsStillApply(t *testing.T) {
 		}, 0},
 		{"app passwords required", func(t *testing.T, e *appEnv) {
 			e.mutateProfile(t, "u1", func(p *bongov1.UserProfile) { p.TotpEnabled, p.RequireAppPasswords = true, true })
-		}, 0},
+		}, 1}, // the epoch changed: the entry is dropped and the hash compared
 		{"turned into a resource", func(t *testing.T, e *appEnv) {
 			e.mutateProfile(t, "u1", func(p *bongov1.UserProfile) { p.Kind = "room" })
 		}, 0},
@@ -238,13 +238,13 @@ func TestDAVCacheExpiresFromTheComparison(t *testing.T) {
 func TestDAVCacheBound(t *testing.T) {
 	e := newAppEnv(t)
 	clk := e.clock()
-	e.la.davVerified.max = 3
+	e.la.verified.max = 3
 	users := []string{"a", "b", "c", "d"}
 	for i, u := range users {
 		e.user(t, "u-"+u, u+"@example.com", "pw-"+u)
 		e.mustDAV(t, u+"@example.com", "pw-"+u, 1)
 		clk.advance(time.Second)
-		if n := e.la.davVerified.len(); n > 3 || n != min(i+1, 3) {
+		if n := e.la.verified.len(); n > 3 || n != min(i+1, 3) {
 			t.Fatalf("after %d logins the cache holds %d entries", i+1, n)
 		}
 	}
@@ -254,30 +254,34 @@ func TestDAVCacheBound(t *testing.T) {
 	e.mustDAV(t, "a@example.com", "pw-a", 1)
 }
 
-func TestVerifiedCacheEvictsExpiredFirst(t *testing.T) {
+func TestVerifiedCacheDropsExpiredFromTheFront(t *testing.T) {
 	c := newVerifiedCache()
 	clk := &fakeClock{t: time.Date(2026, 12, 8, 9, 0, 0, 0, time.UTC)}
 	c.now, c.max = clk.now, 3
-	hash := []byte("stored")
+	b := []byte("stored")
 	keys := make([][sha256.Size]byte, 4)
 	for i := range keys {
 		keys[i] = c.key(fmt.Sprintf("u%d", i), credAccount, "", "pw")
 	}
-	c.add(keys[0], hash) // oldest, still live
-	clk.advance(time.Minute)
-	c.add(keys[1], hash)
-	c.add(keys[2], hash)
-	c.entries[keys[1]] = verifiedEntry{hashDigest: sha256.Sum256(hash), expires: clk.now(), added: clk.now()}
-	c.add(keys[3], hash)
-	if !c.hit(keys[0], hash) || !c.hit(keys[2], hash) || !c.hit(keys[3], hash) {
-		t.Fatal("a live entry was evicted while an expired one was there")
+	c.add(keys[0], b)
+	clk.advance(verifiedCacheTTL) // keys[0] expires
+	c.add(keys[1], b)
+	c.add(keys[2], b)
+	c.add(keys[3], b) // room only because keys[0] expired: nothing live goes
+	for _, k := range keys[1:] {
+		if !c.hit(k, b) {
+			t.Fatal("a live entry was evicted while an expired one was there")
+		}
 	}
-	if c.hit(keys[1], hash) {
+	if c.hit(keys[0], b) {
 		t.Fatal("expired entry served")
+	}
+	if n := c.len(); n != 3 {
+		t.Fatalf("%d entries, want 3", n)
 	}
 }
 
-func TestDAVCacheNotUsedByOtherProtocols(t *testing.T) {
+func TestProtocolLoginsShareTheCache(t *testing.T) {
 	features := []string{store.FeatureIMAP, store.FeaturePOP3, store.FeatureSubmission, store.FeatureDAV}
 	for _, f := range features {
 		t.Run(f, func(t *testing.T) {
@@ -286,33 +290,133 @@ func TestDAVCacheNotUsedByOtherProtocols(t *testing.T) {
 			e.user(t, "u1", "a@example.com", "pw")
 			app := e.create(t, "u1", "phone")
 			for _, pw := range []string{"pw", app} {
-				filled := e.la.davVerified.len()
-				// Not filled by the protocol path...
-				for range 2 {
+				for i, want := range []int32{1, 0, 0} {
 					e.compare.Store(0)
 					if _, _, _, err := e.la.AuthenticateProtocol(f, "a@example.com", pw); err != nil {
 						t.Fatal(err)
 					}
-					if n := e.compare.Load(); n != 1 {
-						t.Fatalf("%s: %d comparisons, want 1", f, n)
+					if n := e.compare.Load(); n != want {
+						t.Fatalf("%s login %d: %d comparisons, want %d", f, i, n, want)
 					}
 				}
-				if n := e.la.davVerified.len(); n != filled {
-					t.Fatalf("%s filled the DAV cache: %d entries, want %d", f, n, filled)
-				}
-				// ...and not read by it once DAV filled it.
-				e.mustDAV(t, "a@example.com", pw, 1)
+				// A DAV login on the same credential rides on the entry too.
 				e.mustDAV(t, "a@example.com", pw, 0)
-				e.compare.Store(0)
-				if _, _, _, err := e.la.AuthenticateProtocol(f, "a@example.com", pw); err != nil {
-					t.Fatal(err)
-				}
-				if n := e.compare.Load(); n != 1 {
-					t.Fatalf("%s used the DAV cache: %d comparisons", f, n)
-				}
 			}
 			e.apps.Wait()
 		})
+	}
+}
+
+func TestUncachedEntryPointAlwaysCompares(t *testing.T) {
+	e := newAppEnv(t)
+	e.user(t, "u1", "a@example.com", "pw")
+	e.mustDAV(t, "a@example.com", "pw", 1)
+	e.mustDAV(t, "a@example.com", "pw", 0)
+	for range 2 {
+		e.compare.Store(0)
+		if _, _, _, err := e.la.AuthenticateProtocolUncached(store.FeatureDAV, "a@example.com", "pw"); err != nil {
+			t.Fatal(err)
+		}
+		if n := e.compare.Load(); n != 1 {
+			t.Fatalf("uncached login: %d comparisons, want 1", n)
+		}
+	}
+	before := e.la.verified.len()
+	e.user(t, "u2", "b@example.com", "pw2")
+	if _, _, _, err := e.la.AuthenticateProtocolUncached(store.FeatureDAV, "b@example.com", "pw2"); err != nil {
+		t.Fatal(err)
+	}
+	if n := e.la.verified.len(); n != before {
+		t.Fatalf("uncached login filled the cache: %d entries, want %d", n, before)
+	}
+}
+
+func (e *appEnv) imap(email, password string) (int, error) {
+	e.compare.Store(0)
+	_, _, _, err := e.la.AuthenticateProtocol(store.FeatureIMAP, email, password)
+	return int(e.compare.Load()), err
+}
+
+func TestLoginCacheEndsOnPasswordChange(t *testing.T) {
+	e := newAppEnv(t)
+	e.user(t, "u1", "a@example.com", "old")
+	if n, err := e.imap("a@example.com", "old"); err != nil || n != 1 {
+		t.Fatalf("first: n=%d err=%v", n, err)
+	}
+	if n, err := e.imap("a@example.com", "old"); err != nil || n != 0 {
+		t.Fatalf("second: n=%d err=%v", n, err)
+	}
+	e.setPassword(t, "u1", "new")
+	if n, err := e.imap("a@example.com", "old"); !errors.Is(err, ErrBadCredentials) || n != 1 {
+		t.Fatalf("old password after change: n=%d err=%v", n, err)
+	}
+	if n, err := e.imap("a@example.com", "new"); err != nil || n != 1 {
+		t.Fatalf("new password: n=%d err=%v", n, err)
+	}
+}
+
+func TestLoginCacheEndsOnAppPasswordRevoke(t *testing.T) {
+	e := newAppEnv(t)
+	t.Cleanup(e.apps.Wait)
+	e.user(t, "u1", "a@example.com", "pw")
+	app := e.create(t, "u1", "phone")
+	if n, err := e.imap("a@example.com", app); err != nil || n != 1 {
+		t.Fatalf("first: n=%d err=%v", n, err)
+	}
+	if n, err := e.imap("a@example.com", app); err != nil || n != 0 {
+		t.Fatalf("second: n=%d err=%v", n, err)
+	}
+	e.apps.Wait()
+	if err := e.apps.Revoke("u1", app[:6]); err != nil {
+		t.Fatal(err)
+	}
+	n, err := e.imap("a@example.com", app)
+	if !errors.Is(err, ErrBadCredentials) || n != 1 {
+		t.Fatalf("revoked app password: n=%d err=%v, want a fresh comparison and a refusal", n, err)
+	}
+	e.apps.Wait()
+}
+
+func TestLoginCacheEndsOnDisabledAccount(t *testing.T) {
+	e := newAppEnv(t)
+	e.user(t, "u1", "a@example.com", "pw")
+	if _, err := e.imap("a@example.com", "pw"); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := e.imap("a@example.com", "pw"); err != nil || n != 0 {
+		t.Fatalf("second: n=%d err=%v", n, err)
+	}
+	e.mutateProfile(t, "u1", func(p *bongov1.UserProfile) { p.Disabled = true })
+	if _, err := e.imap("a@example.com", "pw"); !errors.Is(err, ErrBadCredentials) {
+		t.Fatalf("disabled account served from the cache: %v", err)
+	}
+	e.mutateProfile(t, "u1", func(p *bongov1.UserProfile) { p.Disabled = false })
+	if _, err := e.imap("a@example.com", "pw"); err != nil {
+		t.Fatalf("re-enabled account: %v", err)
+	}
+}
+
+func TestLoginCacheEndsOnSessionEpoch(t *testing.T) {
+	e := newAppEnv(t)
+	e.user(t, "u1", "a@example.com", "pw")
+	if _, err := e.imap("a@example.com", "pw"); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := e.imap("a@example.com", "pw"); err != nil || n != 0 {
+		t.Fatalf("second: n=%d err=%v", n, err)
+	}
+	// Enforcing app passwords changes the protocol epoch: the account
+	// password is refused, and its entry is dropped on that attempt.
+	e.mutateProfile(t, "u1", func(p *bongov1.UserProfile) { p.RequireAppPasswords, p.TotpEnabled = true, true })
+	n, err := e.imap("a@example.com", "pw")
+	if !errors.Is(err, ErrBadCredentials) || n != 1 {
+		t.Fatalf("enforced: n=%d err=%v, want a fresh comparison and a refusal", n, err)
+	}
+	// Back to the old epoch: the entry made under the enforced epoch must not
+	// vouch for it, and the original is gone.
+	e.mutateProfile(t, "u1", func(p *bongov1.UserProfile) { p.RequireAppPasswords, p.TotpEnabled = false, false })
+	if n, err := e.imap("a@example.com", "pw"); err != nil || n != 1 {
+		t.Fatalf("after enforcement off: n=%d err=%v, want a fresh comparison", n, err)
 	}
 }
 
@@ -334,7 +438,7 @@ func TestDAVCacheUsersDoNotShareEntries(t *testing.T) {
 	e.user(t, "u2", "b@example.com", "same")
 	e.mustDAV(t, "a@example.com", "same", 1)
 	e.mustDAV(t, "b@example.com", "same", 1)
-	if n := e.la.davVerified.len(); n != 2 {
+	if n := e.la.verified.len(); n != 2 {
 		t.Fatalf("cache holds %d entries, want one per user", n)
 	}
 	e.mustDAV(t, "a@example.com", "same", 0)
@@ -376,17 +480,17 @@ func TestDAVCacheHoldsNoPlaintext(t *testing.T) {
 	e.mustDAV(t, "a@example.com", app, 1)
 	e.apps.Wait()
 
-	c := e.la.davVerified
+	c := e.la.verified
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if len(c.entries) != 2 {
 		t.Fatalf("%d entries", len(c.entries))
 	}
-	dump := fmt.Sprintf("%v %+v", c.entries, c.entries)
+	dump := fmt.Sprintf("%v %+v", c.entries, c.order.Front().Value)
 	for _, s := range []string{"correct horse battery", app, secret} {
 		plain := sha256.Sum256([]byte(s))
 		for k, v := range c.entries {
-			for _, b := range [][]byte{k[:], v.hashDigest[:]} {
+			for _, b := range [][]byte{k[:], v.Value.(*verifiedEntry).bindingDigest[:]} {
 				if bytes.Contains(b, []byte(s)) || bytes.Equal(b, plain[:]) {
 					t.Fatalf("entry reveals %q", s)
 				}
@@ -410,14 +514,14 @@ func TestDAVCacheDirectoryAccountsNotCached(t *testing.T) {
 		}
 		before = after
 	}
-	if n := e.la.davVerified.len(); n != 0 {
+	if n := e.la.verified.len(); n != 0 {
 		t.Fatalf("directory password cached: %d entries", n)
 	}
 }
 
 func TestDAVCacheConcurrent(t *testing.T) {
 	e := newAppEnv(t)
-	e.la.davVerified.max = 4
+	e.la.verified.max = 4
 	for i := range 8 {
 		e.user(t, fmt.Sprintf("u%d", i), fmt.Sprintf("u%d@example.com", i), "pw")
 	}
@@ -435,7 +539,7 @@ func TestDAVCacheConcurrent(t *testing.T) {
 		}
 	}
 	wg.Wait()
-	if n := e.la.davVerified.len(); n > 4 {
+	if n := e.la.verified.len(); n > 4 {
 		t.Fatalf("cache over its bound: %d", n)
 	}
 }
@@ -453,7 +557,7 @@ func TestDAVCacheSkipsSecretsLongerThanBcryptReads(t *testing.T) {
 			e.mustDAV(t, "a@example.com", pw+suffix, 1)
 		}
 	}
-	if n := e.la.davVerified.len(); n != 1 {
+	if n := e.la.verified.len(); n != 1 {
 		t.Fatalf("cache holds %d entries, want 1 (the 72-byte password)", n)
 	}
 }
@@ -464,11 +568,11 @@ func TestDAVCacheInsertSweepsExpired(t *testing.T) {
 	e.user(t, "u1", "a@example.com", "pw-a")
 	e.user(t, "u2", "b@example.com", "pw-b")
 	e.mustDAV(t, "a@example.com", "pw-a", 1)
-	keyA := e.la.davVerified.key("u1", credAccount, "", "pw-a")
+	keyA := e.la.verified.key("u1", credAccount, "", "pw-a")
 	clk.advance(verifiedCacheTTL)
 	e.mustDAV(t, "b@example.com", "pw-b", 1)
 
-	c := e.la.davVerified
+	c := e.la.verified
 	c.mu.Lock()
 	_, stillThere := c.entries[keyA]
 	n := len(c.entries)
@@ -508,7 +612,7 @@ func TestDAVCacheAppPasswordIDInKey(t *testing.T) {
 	if got := e.mustDAV(t, "a@example.com", second, 1); got != id2 {
 		t.Fatalf("second: id %q", got)
 	}
-	if n := e.la.davVerified.len(); n != 2 {
+	if n := e.la.verified.len(); n != 2 {
 		t.Fatalf("cache holds %d entries, want one per app password", n)
 	}
 

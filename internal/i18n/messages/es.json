@@ -270,6 +270,7 @@
   "settings.confirmPassword": "Confirmar nueva contraseña",
   "settings.enableNotifications": "Activar notificaciones",
   "settings.notificationPrompt": "Recibe avisos de correo nuevo y próximos eventos.",
+  "auth.serverBusy": "El servidor está ocupado en este momento. Inténtelo de nuevo en unos instantes.",
   "auth.tagline": "Tu correo, a tu manera",
   "auth.login": "Iniciar sesión",
   "auth.email": "Correo electrónico",

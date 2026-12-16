@@ -270,6 +270,7 @@
   "settings.confirmPassword": "Neues Passwort bestätigen",
   "settings.enableNotifications": "Benachrichtigungen aktivieren",
   "settings.notificationPrompt": "Benachrichtigungen über neue E-Mails und bevorstehende Termine erhalten.",
+  "auth.serverBusy": "Der Server ist gerade ausgelastet. Bitte versuchen Sie es in einem Moment erneut.",
   "auth.tagline": "Ihre Mail, Ihr Weg",
   "auth.login": "Anmelden",
   "auth.email": "E-Mail",

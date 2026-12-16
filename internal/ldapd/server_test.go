@@ -37,7 +37,7 @@ type fakeBackend struct {
 	lists    atomic.Int32
 }
 
-func (f *fakeBackend) AuthenticateProtocol(feature, username, password string) (string, *bongov1.UserProfile, string, error) {
+func (f *fakeBackend) AuthenticateProtocolUncached(feature, username, password string) (string, *bongov1.UserProfile, string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.features = append(f.features, feature)

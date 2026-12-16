@@ -3,6 +3,7 @@ package pop3
 import (
 	"bufio"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -336,6 +337,12 @@ func (s *session) handlePass(args string) {
 	}
 
 	userID, profile, appPassword, err := s.auth.AuthenticateProtocol(store.FeaturePOP3, s.username, args)
+	if errors.Is(err, auth.ErrBusy) {
+		s.logger.Debug("pop3: auth refused, server busy", "ip", ip)
+		s.username = ""
+		s.respond("-ERR [SYS/TEMP] server busy, try again later")
+		return
+	}
 	if err != nil {
 		s.logger.Warn("pop3: auth failed", "username", auth.LogUsername(s.username), "ip", ip)
 		if s.authLimiter != nil {

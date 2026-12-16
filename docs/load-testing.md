@@ -153,6 +153,7 @@ as `/etc/bongo/bongo.hcl` and edit the sink address. What it sets and why:
 | `smtp.limits.max_connections`, `max_connections_per_ip` | 20000 | The default per-IP cap is 50. |
 | `imap.max_connections`, `max_connections_per_ip` | 65000 | `max_connections` counts per listener (plain and TLS apart). |
 | `pop3.max_connections`, `max_connections_per_ip` | 20000 | Same. |
+| `limits` | not set | The login caps derive from the machine's CPU count (`docs/performance.md`). Set `auth_concurrency` and `tls_handshake_concurrency` only to test other values; record them in the report. |
 | `storage.max_open_user_dbs` | 2048 | The default of 256 causes repeated closing and opening of user databases. |
 | `storage.max_open_search_indexes` | 512 | The default of 128 closes and reopens search indexes once more accounts than that are active. Size the open-file limit for both caches (`docs/performance.md`). |
 | `storage.blob_gc` | `"on"` | Unset means off, and the collector never runs: `bongo_blobs`, `bongo_blob_bytes` and `bongo_blob_gc_*` would stay at zero for the whole test. Production runs `"on"`. |
@@ -581,6 +582,56 @@ Raise `--imap-idle` in steps across runs. The `clients` summary counts
 connections per source address. Stop when connections are refused or closed
 by the server, memory or file descriptors on the server run out, or
 `bongo_protocol_connections` stops following the offered count.
+
+### 7.4a Reconnect wave step (25,000 connections)
+
+Purpose: check that a reconnect wave no longer collapses the server. In the
+v0.19 run the 25,000-connection step failed: logins are bound by the TLS
+handshake and bcrypt (about 16 a second per vCPU), connections timed out and
+the open count peaked at 13,675. With the login caps (`limits`, see
+`docs/performance.md`) every connection should either establish or be refused
+at once, and the open count should rise to the cap. **This step has not been
+run since the caps were added: the result is not yet measured.**
+
+Server config: leave the `limits` block out (the defaults derive from the
+machine) or set it, then restart. Keep `imap.max_connections` and
+`max_connections_per_ip` as in section 4.
+
+```sh
+./loadgen clients --target-allow $SERVER:993 --test-domain bongo.test \
+  --clients-state-file seed.state --clients-imap-addr $SERVER:993 \
+  --clients-insecure-tls --imap-idle 25000 --clients-ramp 1m \
+  --source-addr 10.0.0.11,10.0.0.12,10.0.0.13 \
+  --clients-duration 15m --clients-summary wave-clients.json
+```
+
+A ramp of one minute is the wave: all 25,000 clients connect and log in at
+once, over a few thousand accounts (clients take accounts in turn, so seed at
+least a few thousand). Reading the result:
+
+- In the `clients` summary, `temporarily_refused` counts the server saying
+  "busy, try again" on purpose (IMAP `NO [UNAVAILABLE]`, POP3 `-ERR [SYS/TEMP]`,
+  DAV 503). `timeout` counts clients that never got an answer, which is what the
+  v0.19 collapse looked like. A pass has few or no timeouts.
+- A connection the server closed during the TLS handshake (the handshake cap)
+  shows as `refused_or_closed`: the client cannot tell it from the connection
+  limit. Confirm on the server that `bongo_tls_handshake_refused_total` rose by
+  about that count.
+- On the server, `bongo_protocol_connections{protocol="imap"}` should climb to
+  the offered count or to the cap and stay there, and `bongo_auth_busy_total`
+  shows how many logins were turned away. A second `clients` run of the same
+  accounts should show a much lower `imap_login` p50, because the
+  verified-credential cache skips bcrypt for 5 minutes.
+- One source address may hold only a quarter of the handshake slots. With
+  three `--source-addr` values loadgen can use at most three quarters of them,
+  so some handshake refusals come from the share, not the cap. Use at least
+  four source addresses, or read the refusals with this in mind.
+- SMTP submission logins refused with `454 4.7.0` appear as `deferred4xx` in
+  `loadgen smtp`, not as a class of their own.
+
+Record the open count, the three error classes above and `imap_login` p50 and
+p99 in the report, with the vCPU count, and mark it against the 13,675 peak of
+v0.19.
 
 ### 7.5 Account scale
 

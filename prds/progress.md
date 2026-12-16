@@ -2167,3 +2167,11 @@ Asked about the tag, the operator reversed decision 21: both findings fixed firs
 - Advisor review MINOR: refused form lost the admin box, generate and set were in separate cards, no copy feedback, weak old-password web assertion, JSON API 500. All fixed by the orchestrator before commit.
 - PATTERN: [ui] Anything an admin must copy goes in a dedicated non-flash panel: `.flash` is auto-removed by bongo-pages.js.
 - PATTERN: [testing] Assert a failed login by what a signed-in page does next, not by the shape of the login response.
+
+## 2026-12-16: 57.2 US-P3 login caps and cache (v0.20.0)
+- Password-check gate (`internal/auth/gate.go`): every bcrypt compare, the dummy-hash ones included, waits a bounded time for a slot and returns `ErrBusy`; protocols map it to their temporary error and never count it in the lockout limiter. The verified-credential cache now serves IMAP, POP3 and SMTP as well as DAV, binds account-password entries to hash plus `ProtocolEpoch`, and evicts in O(1). ldapd binds stay uncached.
+- Advisor review REJECTED the first handshake cap: a slot was taken before any byte arrived, so 8 idle connections locked out every implicit-TLS login. Fixed: the ClientHello is read outside the slot (5 s), the in-slot handshake gets 4 s, one source holds at most a quarter of the slots.
+- Deviations recorded in PRD 8.2: fixed cache size (65,536), loadgen cannot tell a handshake-cap close from the connection limit, web re-auth and TOTP backup compares are outside the gate. The 25,000-connection step is not yet measured.
+- PATTERN: [security] A global admission semaphore must never be held across attacker-paced I/O; read the first client bytes outside the slot and take it only around the CPU-bound part.
+- PATTERN: [security] When saturation produces a distinct answer (busy), every branch, dummy-hash paths included, must reach it the same way, or busy-vs-bad-credentials becomes an existence oracle.
+- PATTERN: [go] go-imap and go-smtp type-assert `*tls.Conn`: a capped TLS listener must return the real type, replaying peeked bytes through a wrapper of the raw conn underneath.
