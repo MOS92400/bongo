@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"container/list"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
@@ -11,19 +12,23 @@ import (
 	"time"
 )
 
-// DAV clients send HTTP Basic credentials with every request, so without a
-// cache each PROPFIND or REPORT costs a bcrypt comparison. verifiedCache
-// remembers, for a short time, that an exact credential matched an exact
-// stored hash; it skips only that comparison. Everything else on the protocol
-// path (login lookup, profile read, standing, feature switch, app password
-// record read, directory liveness, enforcement of app passwords) still runs on
-// every request. See "DAV verified-credential cache" in docs/design/auth.md.
+// DAV clients send HTTP Basic credentials with every request, and an IMAP
+// client opens several connections that each log in, so without a cache each
+// one costs a bcrypt comparison. verifiedCache remembers, for a short time,
+// that an exact credential matched an exact stored hash; it skips only that
+// comparison. Everything else on the protocol path (login lookup, profile
+// read, standing, feature switch, app password record read, directory
+// liveness, enforcement of app passwords) still runs on every login. One cache
+// serves DAV, IMAP, POP3 and SMTP submission. See "Verified-credential cache"
+// in docs/design/auth.md.
 const (
 	// verifiedCacheTTL is measured from the bcrypt comparison that succeeded;
 	// a hit does not extend it.
 	verifiedCacheTTL = 5 * time.Minute
-	// verifiedCacheMax bounds the entries held per process.
-	verifiedCacheMax = 4096
+	// verifiedCacheMax bounds the entries held per process. An entry is about
+	// 150 bytes, so the bound is roughly 10 MiB: room for a reconnect wave
+	// over many thousands of accounts. Eviction is O(1), see add.
+	verifiedCacheMax = 65536
 	// bcryptMaxPassword is the length beyond which bcrypt ignores bytes. A
 	// longer secret is never cached: one valid credential with varying
 	// ignored suffixes would otherwise fill the cache.
@@ -36,22 +41,30 @@ const (
 	credAppPassword = "app"
 )
 
+// verifiedEntry is one cached comparison.
 type verifiedEntry struct {
-	// hashDigest is SHA-256 of the stored hash the credential verified
-	// against. A hit needs the current stored hash to match it, so a password
-	// change or an app password rewrite invalidates the entry.
-	hashDigest [sha256.Size]byte
-	expires    time.Time
-	added      time.Time
+	key [sha256.Size]byte
+	// bindingDigest is SHA-256 of the binding the credential verified under:
+	// the stored hash and, for an account password, the protocol epoch. A hit
+	// needs the current binding to match it, so a password change, an app
+	// password rewrite, or a flip of require_app_passwords invalidates the
+	// entry.
+	bindingDigest [sha256.Size]byte
+	expires       time.Time
 }
 
 // verifiedCache is node-local memory only: nothing in it reaches Pebble,
 // Raft, a backup or a log. Keys are HMAC-SHA256 under a per-process random
 // key, so neither the password nor anything reversible is held.
+//
+// order holds the entries oldest first. The TTL is fixed, so that is also
+// expiry order, and add can drop expired and surplus entries from the front
+// without scanning.
 type verifiedCache struct {
 	mu      sync.Mutex
 	hmacKey [32]byte
-	entries map[[sha256.Size]byte]verifiedEntry
+	entries map[[sha256.Size]byte]*list.Element
+	order   *list.List
 	now     func() time.Time
 	ttl     time.Duration
 	max     int
@@ -59,7 +72,8 @@ type verifiedCache struct {
 
 func newVerifiedCache() *verifiedCache {
 	c := &verifiedCache{
-		entries: make(map[[sha256.Size]byte]verifiedEntry),
+		entries: make(map[[sha256.Size]byte]*list.Element),
+		order:   list.New(),
 		now:     time.Now,
 		ttl:     verifiedCacheTTL,
 		max:     verifiedCacheMax,
@@ -90,51 +104,51 @@ func writeField(h hash.Hash, s string) {
 	h.Write([]byte(s))
 }
 
-// hit reports whether k verified against exactly storedHash within the TTL.
-// A stale or mismatched entry is dropped.
-func (c *verifiedCache) hit(k [sha256.Size]byte, storedHash []byte) bool {
-	digest := sha256.Sum256(storedHash)
+// hit reports whether k verified under exactly binding within the TTL. A
+// stale or mismatched entry is dropped.
+func (c *verifiedCache) hit(k [sha256.Size]byte, binding []byte) bool {
+	digest := sha256.Sum256(binding)
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	e, ok := c.entries[k]
+	el, ok := c.entries[k]
 	if !ok {
 		return false
 	}
-	if !c.now().Before(e.expires) || subtle.ConstantTimeCompare(e.hashDigest[:], digest[:]) != 1 {
-		delete(c.entries, k)
+	e := el.Value.(*verifiedEntry)
+	if !c.now().Before(e.expires) || subtle.ConstantTimeCompare(e.bindingDigest[:], digest[:]) != 1 {
+		c.remove(el)
 		return false
 	}
 	return true
 }
 
-// add records a successful comparison of k against storedHash. Only call it
-// after bcrypt accepted the credential: failures are never cached.
+func (c *verifiedCache) remove(el *list.Element) {
+	delete(c.entries, el.Value.(*verifiedEntry).key)
+	c.order.Remove(el)
+}
+
+// add records a successful comparison of k under binding. Only call it after
+// bcrypt accepted the credential: failures are never cached.
 //
-// Every insert first drops all expired entries, so no entry outlives its TTL
-// by more than the time to the next insert. The scan is bounded by max and
-// only runs on a miss that already paid for a bcrypt comparison, which costs
-// far more. If the cache is still full, the oldest entry goes.
-func (c *verifiedCache) add(k [sha256.Size]byte, storedHash []byte) {
+// Every insert first drops the expired entries at the front of the list, so no
+// entry outlives its TTL by more than the time to the next insert, and the
+// work per insert is bounded by what expired since the last one. If the cache
+// is still full, the oldest entry goes.
+func (c *verifiedCache) add(k [sha256.Size]byte, binding []byte) {
 	now := c.now()
-	e := verifiedEntry{hashDigest: sha256.Sum256(storedHash), expires: now.Add(c.ttl), added: now}
+	e := &verifiedEntry{key: k, bindingDigest: sha256.Sum256(binding), expires: now.Add(c.ttl)}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	var oldest [sha256.Size]byte
-	var oldestAt time.Time
-	first := true
-	for ek, ev := range c.entries {
-		if !now.Before(ev.expires) {
-			delete(c.entries, ek)
-			continue
-		}
-		if first || ev.added.Before(oldestAt) {
-			oldest, oldestAt, first = ek, ev.added, false
-		}
+	for front := c.order.Front(); front != nil && !now.Before(front.Value.(*verifiedEntry).expires); front = c.order.Front() {
+		c.remove(front)
 	}
-	if _, exists := c.entries[k]; !exists && len(c.entries) >= c.max {
-		delete(c.entries, oldest)
+	if old, exists := c.entries[k]; exists {
+		c.remove(old)
 	}
-	c.entries[k] = e
+	for c.order.Len() >= c.max && c.order.Len() > 0 {
+		c.remove(c.order.Front())
+	}
+	c.entries[k] = c.order.PushBack(e)
 }
 
 func (c *verifiedCache) len() int {
@@ -143,20 +157,22 @@ func (c *verifiedCache) len() int {
 	return len(c.entries)
 }
 
-// compareVerified is compareHash with the cache in front: a hit skips the
-// comparison, a successful comparison is recorded, a failure is not. A nil
-// cache, or a secret longer than bcrypt reads, always compares.
-func compareVerified(c *verifiedCache, userID, kind, credID string, storedHash []byte, secret string) error {
+// compareVerified is the gated bcrypt comparison with the cache in front: a
+// hit skips the comparison and takes no slot, a successful comparison is
+// recorded, a failure is not. binding is what an entry stays valid under (see
+// verifiedEntry). A nil cache, or a secret longer than bcrypt reads, always
+// compares. The error is ErrBusy when no comparison slot was free in time.
+func compareVerified(c *verifiedCache, userID, kind, credID string, storedHash, binding []byte, secret string) error {
 	if c == nil || len(secret) > bcryptMaxPassword {
-		return compareHash(storedHash, []byte(secret))
+		return compareGated(storedHash, []byte(secret))
 	}
 	k := c.key(userID, kind, credID, secret)
-	if c.hit(k, storedHash) {
+	if c.hit(k, binding) {
 		return nil
 	}
-	if err := compareHash(storedHash, []byte(secret)); err != nil {
+	if err := compareGated(storedHash, []byte(secret)); err != nil {
 		return err
 	}
-	c.add(k, storedHash)
+	c.add(k, binding)
 	return nil
 }

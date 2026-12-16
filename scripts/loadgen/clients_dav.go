@@ -96,6 +96,9 @@ func (t *davRT) RoundTrip(req *http.Request) (*http.Response, error) {
 		case sc == http.StatusUnauthorized:
 			t.auths.Add(1)
 			both(func(o string) { t.fail(o, classAuth) })
+		case sc == http.StatusServiceUnavailable:
+			// The server's "busy, try again" (limits.auth_concurrency).
+			both(func(o string) { t.fail(o, classTemporaryRefusal) })
 		case sc >= 500:
 			both(func(o string) { t.fail(o, classHTTP5xx) })
 		case sc >= 400:

@@ -157,6 +157,43 @@ Reading these:
   so the clean restart does more work in the background after it is ready.
   A later change could skip accounts with nothing pending without opening them.
 
+## Login caps and the verified-credential cache
+
+A reconnect wave is limited by CPU: a login is a TLS handshake plus a bcrypt
+comparison, about 16 to 17 a second per vCPU (`docs/design/load-test-results-v0.19.md`).
+Past that rate, connections queue behind the CPU, clients time out and retry,
+and the open count falls. Bongo caps the two costs per node so that a login
+either proceeds or is refused at once, with a temporary error the client retries.
+
+| What | Key (block `limits`) | Default | Over the cap |
+|---|---|---|---|
+| Concurrent password checks (bcrypt) | `auth_concurrency` | `GOMAXPROCS` | After `auth_wait` (3s): IMAP `NO [UNAVAILABLE]`, POP3 `-ERR [SYS/TEMP]`, SMTP submission `454 4.7.0`, CalDAV/CardDAV and web login `503`, LDAP directory bind `busy (51)`. Not a failed login: no lockout counter moves. |
+| Concurrent implicit-TLS handshakes (IMAPS 993, POP3S 995, SMTP submissions 465) | `tls_handshake_concurrency` | 2 x `GOMAXPROCS` | After `tls_handshake_wait` (3s) the connection is closed with no bytes sent (nothing can be said before the handshake) and counted in `bongo_tls_handshake_refused_total`. |
+
+`auth_wait` and `tls_handshake_wait` are Go durations above 0 and at most 30s;
+`auth_concurrency` and `tls_handshake_concurrency` are 1 to 4096, and 0 derives
+the default. All four are restart class. STARTTLS handshakes (IMAP 143, POP3
+STLS, SMTP 587) are not capped, and SMTP port 25 has neither cap. The metrics
+are `bongo_auth_busy_total` and `bongo_tls_handshake_refused_total{protocol}`.
+An older binary stops at startup on the `limits` block: upgrade every node
+first.
+
+One source address may hold at most a quarter of the handshake slots (at
+least one); this share is fixed. Behind a TCP load balancer without PROXY
+protocol, or a large NAT, every client shares one address and gets a quarter
+of the handshake capacity. A client that sends no ClientHello within 5
+seconds holds no slot.
+
+A successful IMAP, POP3 or SMTP login is also cached for 5 minutes per account
+and credential, as DAV already was (`docs/design/auth.md`, "Verified-credential
+cache"), so a client that opens several connections pays bcrypt once. A cache
+hit takes no password-check slot. The cache is memory only, keyed by an HMAC of
+the credential, ends on a password change, an app password revoke, a disabled
+account and a change of `require_app_passwords`, and holds up to 65,536 entries.
+
+Measured effect on a 25,000-connection reconnect wave: not yet measured. The
+step is in `docs/load-testing.md` ("Reconnect wave step").
+
 ## Known follow-ups
 
 - Backfill passes reopen every account's database once per batch, whether or

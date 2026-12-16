@@ -74,12 +74,17 @@ const (
 	classTLS
 	classConnectRefused
 	classRedirect
+	// classTemporaryRefusal is the server answering "busy, try again" on
+	// purpose: IMAP NO [UNAVAILABLE], POP3 -ERR [SYS/TEMP], HTTP 503. It is
+	// the server shedding load as designed (limits.auth_concurrency), unlike
+	// a timeout, where the client never got an answer.
+	classTemporaryRefusal
 	numClasses
 )
 
 var classNames = [numClasses]string{
 	"auth", "refused_or_closed", "timeout", "protocol_no_bad", "http_4xx", "http_5xx", "other",
-	"tls", "connect_refused", "redirect",
+	"tls", "connect_refused", "redirect", "temporarily_refused",
 }
 
 // isConfigClass reports whether errors of class c point at the run's
@@ -106,6 +111,9 @@ func classifyIMAP(err error, login bool) errClass {
 	case errors.Is(err, errIMAPTimeout), errors.Is(err, context.DeadlineExceeded):
 		return classTimeout
 	case errors.As(err, &ie):
+		if ie.Code == imap.ResponseCodeUnavailable {
+			return classTemporaryRefusal
+		}
 		if ie.Code == imap.ResponseCodeAuthenticationFailed || ie.Code == imap.ResponseCodeAuthorizationFailed ||
 			(login && ie.Type == imap.StatusResponseTypeNo) {
 			return classAuth

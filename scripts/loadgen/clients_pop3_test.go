@@ -296,6 +296,7 @@ func TestClassifyPOP3(t *testing.T) {
 		want  errClass
 	}{
 		{"wrong password", &pop3Err{text: "-ERR authentication failed"}, true, classAuth},
+		{"busy", &pop3Err{text: "-ERR [SYS/TEMP] server busy, try again later"}, true, classTemporaryRefusal},
 		{"locked out", &pop3Err{text: "-ERR too many failed attempts"}, true, classAuth},
 		{"unknown refusal at login", &pop3Err{text: "-ERR no"}, true, classAuth},
 		{"mailbox load failed", &pop3Err{text: "-ERR failed to load mailbox"}, true, classProtocol},

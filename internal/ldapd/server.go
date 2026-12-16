@@ -29,7 +29,7 @@ const (
 // checked together with the profile they were checked against, and the live
 // account state. *auth.LocalAuth satisfies it.
 type Authenticator interface {
-	AuthenticateProtocol(feature, username, password string) (string, *bongov1.UserProfile, string, error)
+	AuthenticateProtocolUncached(feature, username, password string) (string, *bongov1.UserProfile, string, error)
 	AccountState(userID, appPasswordID, feature string) (auth.AccountState, error)
 }
 

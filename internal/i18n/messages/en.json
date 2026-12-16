@@ -270,6 +270,7 @@
   "settings.confirmPassword": "Confirm New Password",
   "settings.enableNotifications": "Enable notifications",
   "settings.notificationPrompt": "Get alerts for new mail and upcoming events.",
+  "auth.serverBusy": "The server is busy right now. Please try again in a moment.",
   "auth.tagline": "Your mail, your way",
   "auth.login": "Login",
   "auth.email": "Email",

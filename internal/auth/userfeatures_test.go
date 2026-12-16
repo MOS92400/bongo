@@ -29,7 +29,7 @@ func TestAuthenticateProtocolFeatureDisabled(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.feature, func(t *testing.T) {
 			e.compare.Store(0)
-			id, _, _, err := e.la.AuthenticateProtocol(tt.feature, "alice@example.com", "pw")
+			id, _, _, err := e.la.AuthenticateProtocolUncached(tt.feature, "alice@example.com", "pw")
 			if n := e.compare.Load(); n != 1 {
 				t.Errorf("bcrypt comparisons = %d, want 1", n)
 			}

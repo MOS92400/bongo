@@ -508,6 +508,7 @@
   "auth.rememberMe": "Lembrar de mim",
   "auth.signIn": "Entrar",
   "auth.signInSubtitle": "Entre na sua caixa de correio Bongo.",
+  "auth.serverBusy": "O servidor está ocupado no momento. Tente novamente em instantes.",
   "auth.tagline": "Seu e-mail, do seu jeito",
   "auth.twoFactorAuth": "Autenticação de dois fatores",
   "auth.twoFactorCode": "Código de dois fatores",

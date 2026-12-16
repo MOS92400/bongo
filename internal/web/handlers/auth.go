@@ -13,6 +13,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/bongo-project/bongo/internal/auth"
+	"github.com/bongo-project/bongo/internal/i18n"
 	"github.com/bongo-project/bongo/internal/security"
 	"github.com/bongo-project/bongo/internal/store"
 	"github.com/bongo-project/bongo/internal/web/middleware"
@@ -143,11 +144,16 @@ func (h *AuthHandler) LoginPage(w http.ResponseWriter, r *http.Request) {
 // configuration alone, never of the request, so the page does not reveal
 // whether a certificate was presented.
 func (h *AuthHandler) renderLogin(w http.ResponseWriter, r *http.Request, msg string) {
+	h.renderLoginStatus(w, r, http.StatusOK, msg)
+}
+
+// renderLoginStatus is renderLogin with an explicit status code.
+func (h *AuthHandler) renderLoginStatus(w http.ResponseWriter, r *http.Request, status int, msg string) {
 	ctx := r.Context()
 	if h.clientCAs != nil {
 		ctx = templates.WithClientCertLogin(ctx)
 	}
-	templ.Handler(templates.LoginPage(msg)).ServeHTTP(w, r.WithContext(ctx))
+	templ.Handler(templates.LoginPage(msg), templ.WithStatus(status)).ServeHTTP(w, r.WithContext(ctx))
 }
 
 // profileAuthenticator is implemented by authenticators that return the
@@ -179,6 +185,13 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 		userID, err = h.auth.Authenticate(email, password)
 	}
 	if err != nil {
+		// A busy node says nothing about the credential: no failure is
+		// recorded, so a reconnect wave cannot lock anyone out.
+		if errors.Is(err, auth.ErrBusy) {
+			w.Header().Set("Retry-After", "5")
+			h.renderLoginStatus(w, r, http.StatusServiceUnavailable, i18n.T(middleware.LocaleFromContext(r.Context()), "auth.serverBusy"))
+			return
+		}
 		if h.limiter != nil {
 			h.limiter.RecordFailure(ip, email)
 		}

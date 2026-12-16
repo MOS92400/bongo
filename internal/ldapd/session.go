@@ -257,7 +257,11 @@ func (s *session) handleBind(m *Message) bool {
 		s.srv.logger.Warn("ldap-directory: bind throttled after repeated failures", "username", auth.LogUsername(addr), "ip", s.ip)
 		return s.result(m, resInvalidCredentials, failed)
 	}
-	userID, profile, appPW, err := s.srv.auth.AuthenticateProtocol(store.FeatureDAV, addr, req.Password)
+	userID, profile, appPW, err := s.srv.auth.AuthenticateProtocolUncached(store.FeatureDAV, addr, req.Password)
+	if errors.Is(err, auth.ErrBusy) {
+		// No verdict on the credential: not a failure for the limiter.
+		return s.result(m, resBusy, "server busy, try again")
+	}
 	if err != nil {
 		s.srv.limiter.Fail(s.ip, addr)
 		s.srv.logger.Warn("ldap-directory: bind failed", "username", auth.LogUsername(addr), "ip", s.ip)

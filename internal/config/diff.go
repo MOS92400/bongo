@@ -134,6 +134,7 @@ var restartKeys = []string{
 	"ldap_directory.enabled", "ldap_directory.port", "ldap_directory.starttls_port", "ldap_directory.size_limit",
 	"ldap_directory.max_connections", "ldap_directory.max_connections_per_ip", "ldap_directory.requests_per_second",
 	"ldap_directory.idle_timeout", "ldap_directory.request_timeout",
+	"limits.auth_concurrency", "limits.auth_wait", "limits.tls_handshake_concurrency", "limits.tls_handshake_wait",
 }
 
 // Secret-bearing keys. File paths (*_file) are not secret.

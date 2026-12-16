@@ -175,6 +175,15 @@ var errAuthRateLimited = &imap.Error{
 	Text: "Too many failed login attempts; rate limit exceeded, try again later",
 }
 
+// errAuthBusy is returned when the node has no free password-check slot
+// (limits.auth_concurrency). RFC 5530 UNAVAILABLE tells the client to retry
+// later; it is not a failed login and never reaches the limiter.
+var errAuthBusy = &imap.Error{
+	Type: imap.StatusResponseTypeNo,
+	Code: imap.ResponseCodeUnavailable,
+	Text: "Server busy, try again later",
+}
+
 // errMailboxReadOnly is returned for a command that would modify a mailbox
 // selected with EXAMINE rather than SELECT.
 //
@@ -392,6 +401,10 @@ func (s *session) Login(username, password string) error {
 	}
 
 	userID, profile, appPassword, err := s.auth.AuthenticateProtocol(store.FeatureIMAP, username, password)
+	if errors.Is(err, auth.ErrBusy) {
+		s.logger.Debug("imap: login refused, server busy", "ip", s.remoteIP)
+		return errAuthBusy
+	}
 	if err != nil {
 		s.logger.Warn("imap: login failed", "username", auth.LogUsername(username), "ip", s.remoteIP)
 		if s.authLimiter.Fail(ip, username) {

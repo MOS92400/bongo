@@ -25,6 +25,8 @@ func classifyPOP3(err error, login bool) errClass {
 	case errors.As(err, &pe):
 		text := strings.ToLower(pe.text)
 		switch {
+		case strings.Contains(text, "[sys/temp]"):
+			return classTemporaryRefusal
 		case strings.Contains(text, "must issue stls"):
 			return classTLS
 		case strings.Contains(text, "failed to load mailbox"):
