@@ -632,9 +632,10 @@ func TestRequire2FAPolicy(t *testing.T) {
 
 	// Create a second user via the admin panel.
 	resp, err = adminClient.PostForm(baseURL+"/admin/users", url.Values{
-		"email":        {"testuser2fa@localhost"},
-		"display_name": {"Test User"},
-		"password":     {"testpass123"},
+		"email":            {"testuser2fa@localhost"},
+		"display_name":     {"Test User"},
+		"password":         {"testpass123"},
+		"password_confirm": {"testpass123"},
 	})
 	if err != nil {
 		t.Fatalf("POST /admin/users: %v", err)
@@ -858,7 +859,7 @@ func TestRequire2FAPolicyCoversAdminConsole(t *testing.T) {
 		{http.MethodGet, "/admin", nil},
 		{http.MethodGet, "/admin/users", nil},
 		{http.MethodGet, "/admin/quarantine", nil},
-		{http.MethodPost, "/admin/users", url.Values{"email": {"x2fa@localhost"}, "password": {"testpass123"}}},
+		{http.MethodPost, "/admin/users", url.Values{"email": {"x2fa@localhost"}, "password": {"testpass123"}, "password_confirm": {"testpass123"}}},
 		{http.MethodPost, "/admin/quarantine/bulk", url.Values{"action": {"delete"}}},
 		{http.MethodGet, "/mail/INBOX", nil},
 	}
@@ -892,7 +893,7 @@ func TestRequire2FAPolicyCoversAdminConsole(t *testing.T) {
 
 	// A non-admin is still refused by the role gate once the policy is off.
 	resp, err = admin.PostForm(baseURL+"/admin/users", url.Values{
-		"email": {"plain2fa@localhost"}, "display_name": {"Plain"}, "password": {"testpass123"},
+		"email": {"plain2fa@localhost"}, "display_name": {"Plain"}, "password": {"testpass123"}, "password_confirm": {"testpass123"},
 	})
 	if err != nil {
 		t.Fatalf("create user: %v", err)

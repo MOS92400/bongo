@@ -348,3 +348,18 @@ Source: [prd-run-filter-on-existing-mail.md](done/prd-run-filter-on-existing-mai
 | 56.4 | US-005: Preview replaces Test | [prd-run-filter-on-existing-mail.md](done/prd-run-filter-on-existing-mail.md) | DONE | Size S. Needs: 56.3. Remove `TestRule` route and UI; rewrite its tests against Preview (not deleted); drop unused locale keys. Done together with 56.3. |
 
 Not in scope (PRD section 5): all filters at once, several or shared folders, run on save, undo, background jobs, permanent deletion, IMAP or Sieve.
+
+## Phase 57: v0.20.0 (1.0 PRD Phases P, R and A)
+
+Source: [prd-1.0-criteria.md](active/prd-1.0-criteria.md). US-A1 first: the operator is locked out of an account.
+
+| ID | Task | Source | Status | Notes |
+|----|------|--------|--------|-------|
+| 57.1 | US-A1: an admin can set a user's password and keep the one generated | [prd-1.0-criteria.md](active/prd-1.0-criteria.md) | DONE (2026-12-16) | `auth.ValidateNewPassword` for admin create, admin set and self-service change (flash for over 72 bytes); JSON API 400 over 72 bytes. Create form: autocomplete new-password, confirmation, username autocomplete off, refused form keeps its fields and the admin box. Reset card: generate or set (`mode`), one write helper (`storeResetPassword`: lock, re-read, session bump, certificates cleared). Generated password in a non-flash `.password-reveal` panel, copy button with copied state, select fallback. Advisor review MINOR; its points fixed before commit |
+| 57.2 | US-P3: logins do not collapse under a reconnect wave | [prd-1.0-criteria.md](active/prd-1.0-criteria.md) | TODO | Size M. bcrypt cost box done (default kept, 2026-12-15). Cap on bcrypt and TLS handshakes; IMAP login cache; 25,000 step |
+| 57.3 | US-P2: search indexing keeps up with delivery (remaining criteria) | [prd-1.0-criteria.md](active/prd-1.0-criteria.md) | TODO | Size L. Body cap done (#317). Catch-up from Pebble on a full queue, lag metric on /admin, delivery target, no lost entries |
+| 57.4 | US-P5: memory stays bounded under backlog | [prd-1.0-criteria.md](active/prd-1.0-criteria.md) | TODO | Size M. Needs: 57.3 |
+| 57.5 | US-R1: a failing pipeline stage retries instead of parking mail | [prd-1.0-criteria.md](active/prd-1.0-criteria.md) | TODO | Size M |
+| 57.6 | US-R2: restore is tested end to end | [prd-1.0-criteria.md](active/prd-1.0-criteria.md) | TODO | Size S |
+| 57.7 | US-R4: spam reports from mail clients train the filter | [prd-1.0-criteria.md](active/prd-1.0-criteria.md) | TODO | Size M |
+| 57.8 | US-R3: the open single-node follow-ups are closed or accepted | [prd-1.0-criteria.md](active/prd-1.0-criteria.md) | TODO | Size M. Last: it sweeps 8.2 after the rest land |

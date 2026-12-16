@@ -434,8 +434,8 @@ func TestAdminCreateDirectoryAccount(t *testing.T) {
 	t.Run("local still needs a password", func(t *testing.T) {
 		h, _ := newLDAPAdmin(t, staticDirectory{has: true})
 		rr := adminPost(h.CreateUser, "/admin/users", url.Values{"email": {"new@example.com"}}, nil)
-		if rr.Code != http.StatusBadRequest {
-			t.Fatalf("status %d, want 400", rr.Code)
+		if rr.Code != http.StatusUnprocessableEntity {
+			t.Fatalf("status %d, want 422", rr.Code)
 		}
 	})
 }

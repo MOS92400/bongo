@@ -63,6 +63,11 @@ func (h *UserHandler) Create(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "email and password required", http.StatusBadRequest)
 		return
 	}
+	// bcrypt refuses more than 72 bytes; say so instead of failing with a 500.
+	if len(req.Password) > auth.MaxPasswordBytes {
+		http.Error(w, "password longer than 72 bytes", http.StatusBadRequest)
+		return
+	}
 
 	userID, err := auth.CreateUser(h.applier, h.metadata, req.Email, req.DisplayName, req.Password, req.Admin)
 	if err != nil {

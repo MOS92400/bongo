@@ -102,8 +102,9 @@ func TestAdminAuth(t *testing.T) {
 	t.Run("non-admin gets 403", func(t *testing.T) {
 		// Create a regular user first.
 		resp, err := adminClient.PostForm(baseURL+"/admin/users", url.Values{
-			"email":    {"user@localhost"},
-			"password": {"userpass"},
+			"email":            {"user@localhost"},
+			"password":         {"userpass"},
+			"password_confirm": {"userpass"},
 		})
 		if err != nil {
 			t.Fatalf("create user: %v", err)
@@ -144,9 +145,10 @@ func TestUserManagement(t *testing.T) {
 
 	t.Run("create user", func(t *testing.T) {
 		resp, err := adminClient.PostForm(baseURL+"/admin/users", url.Values{
-			"email":        {"test@localhost"},
-			"display_name": {"Test User"},
-			"password":     {"testpass"},
+			"email":            {"test@localhost"},
+			"display_name":     {"Test User"},
+			"password":         {"testpass"},
+			"password_confirm": {"testpass"},
 		})
 		if err != nil {
 			t.Fatalf("POST /admin/users: %v", err)
@@ -198,10 +200,11 @@ func TestUserManagement(t *testing.T) {
 
 	t.Run("create user from username and configured domain", func(t *testing.T) {
 		resp, err := adminClient.PostForm(baseURL+"/admin/users", url.Values{
-			"username":     {"jane"},
-			"domain":       {"accounts.local"},
-			"display_name": {"Jane Domain"},
-			"password":     {"testpass3"},
+			"username":         {"jane"},
+			"domain":           {"accounts.local"},
+			"display_name":     {"Jane Domain"},
+			"password":         {"testpass3"},
+			"password_confirm": {"testpass3"},
 		})
 		if err != nil {
 			t.Fatalf("POST /admin/users: %v", err)
@@ -231,9 +234,10 @@ func TestUserManagement(t *testing.T) {
 
 	t.Run("create user rejects unknown selected domain", func(t *testing.T) {
 		resp, err := adminClient.PostForm(baseURL+"/admin/users", url.Values{
-			"username": {"mallory"},
-			"domain":   {"unknown.local"},
-			"password": {"testpass4"},
+			"username":         {"mallory"},
+			"domain":           {"unknown.local"},
+			"password":         {"testpass4"},
+			"password_confirm": {"testpass4"},
 		})
 		if err != nil {
 			t.Fatalf("POST /admin/users: %v", err)
@@ -247,9 +251,10 @@ func TestUserManagement(t *testing.T) {
 	t.Run("disable user prevents login", func(t *testing.T) {
 		// Ensure user exists.
 		adminClient.PostForm(baseURL+"/admin/users", url.Values{
-			"email":        {"disable-test@localhost"},
-			"display_name": {"Disable Test"},
-			"password":     {"testpass2"},
+			"email":            {"disable-test@localhost"},
+			"display_name":     {"Disable Test"},
+			"password":         {"testpass2"},
+			"password_confirm": {"testpass2"},
 		})
 
 		// Find user ID by listing users page.
@@ -335,9 +340,10 @@ func TestDisabledUserExistingSessionRevoked(t *testing.T) {
 
 	adminClient := loginAs(t, baseURL, "admin@localhost", "admin")
 	resp, err := adminClient.PostForm(baseURL+"/admin/users", url.Values{
-		"email":        {"revoke-session@localhost"},
-		"display_name": {"Revoke Session"},
-		"password":     {"testpass"},
+		"email":            {"revoke-session@localhost"},
+		"display_name":     {"Revoke Session"},
+		"password":         {"testpass"},
+		"password_confirm": {"testpass"},
 	})
 	if err != nil {
 		t.Fatalf("create user: %v", err)
@@ -390,9 +396,10 @@ func TestMailBlobRequiresMessageOwnership(t *testing.T) {
 		{"blob-attacker@localhost", "attackerpass"},
 	} {
 		resp, err := adminClient.PostForm(baseURL+"/admin/users", url.Values{
-			"email":        {user.email},
-			"display_name": {user.email},
-			"password":     {user.password},
+			"email":            {user.email},
+			"display_name":     {user.email},
+			"password":         {user.password},
+			"password_confirm": {user.password},
 		})
 		if err != nil {
 			t.Fatalf("create %s: %v", user.email, err)

@@ -288,6 +288,7 @@
   "common.save": "Enregistrer",
   "common.cancel": "Annuler",
   "common.copy": "Copier",
+  "common.copied": "Copié",
   "common.delete": "Supprimer",
   "common.clear": "Effacer",
   "common.loading": "Chargement",
@@ -1998,5 +1999,14 @@
   "admin.disk.spool": "Spool",
   "admin.disk.sampledAgo": "Mesuré il y a %d minutes",
   "admin.disk.sampledRecently": "Mesuré il y a moins de deux minutes",
-  "admin.disk.notYetMeasured": "Pas encore mesuré"
+  "admin.disk.notYetMeasured": "Pas encore mesuré",
+  "admin.errPasswordMismatch": "Les deux mots de passe ne correspondent pas.",
+  "admin.errPasswordShort": "Le mot de passe doit comporter au moins 8 caractères.",
+  "admin.errPasswordLong": "Le mot de passe doit faire 72 octets au plus (moins de caractères avec des accents ou des symboles).",
+  "admin.passwordHint": "Au moins 8 caractères, 72 octets au plus.",
+  "admin.generatePassword": "Générer un mot de passe",
+  "admin.setPasswordHeading": "Ou définir un mot de passe",
+  "admin.setPassword": "Définir le mot de passe",
+  "admin.passwordSetNotice": "Mot de passe défini. Les sessions de cet utilisateur ont pris fin.",
+  "flash.securityPasswordLong": "Le mot de passe doit faire 72 octets au plus"
 }

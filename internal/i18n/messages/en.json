@@ -288,6 +288,7 @@
   "common.save": "Save",
   "common.cancel": "Cancel",
   "common.copy": "Copy",
+  "common.copied": "Copied",
   "common.delete": "Delete",
   "common.clear": "Clear",
   "common.loading": "Loading",
@@ -1998,5 +1999,14 @@
   "admin.disk.spool": "Spool",
   "admin.disk.sampledAgo": "Measured %d minutes ago",
   "admin.disk.sampledRecently": "Measured less than two minutes ago",
-  "admin.disk.notYetMeasured": "Not yet measured"
+  "admin.disk.notYetMeasured": "Not yet measured",
+  "admin.errPasswordMismatch": "The two passwords do not match.",
+  "admin.errPasswordShort": "The password must be at least 8 characters.",
+  "admin.errPasswordLong": "The password must be at most 72 bytes (fewer characters if it uses accents or symbols).",
+  "admin.passwordHint": "At least 8 characters, at most 72 bytes.",
+  "admin.generatePassword": "Generate password",
+  "admin.setPasswordHeading": "Or set a password",
+  "admin.setPassword": "Set password",
+  "admin.passwordSetNotice": "Password set. Sessions of this user have ended.",
+  "flash.securityPasswordLong": "Password must be at most 72 bytes"
 }

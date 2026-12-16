@@ -324,13 +324,17 @@ func (h *SecurityHandler) ChangePassword(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	if newPassword != confirmPassword {
-		http.Redirect(w, r, withFlash("/settings/security", flashSecurityPasswordsMismatch), http.StatusSeeOther)
-		return
-	}
-
-	if len(newPassword) < 8 {
-		http.Redirect(w, r, withFlash("/settings/security", flashSecurityPasswordShort), http.StatusSeeOther)
+	// Mismatch, too short, then over bcrypt's 72-byte limit: all before the
+	// same-password check and the hash.
+	if perr := auth.ValidateNewPassword(newPassword, confirmPassword); perr != nil {
+		flash := flashSecurityPasswordShort
+		switch auth.PasswordErrorCode(perr) {
+		case auth.PasswordMismatch:
+			flash = flashSecurityPasswordsMismatch
+		case auth.PasswordTooLong:
+			flash = flashSecurityPasswordLong
+		}
+		http.Redirect(w, r, withFlash("/settings/security", flash), http.StatusSeeOther)
 		return
 	}
 

@@ -739,8 +739,9 @@ func TestCreateUser_DomainAdmin_D2DomainForbidden(t *testing.T) {
 	w := postToHandler(t, env.h, env.h.CreateUser,
 		http.MethodPost, "/admin/users",
 		url.Values{
-			"email":    {"newuser@" + testDomain2},
-			"password": {"pass123!"},
+			"email":            {"newuser@" + testDomain2},
+			"password":         {"pass123!"},
+			"password_confirm": {"pass123!"},
 		},
 		nil,
 		func(r *http.Request) *http.Request { return withDomainAdmin1(r, env.domainAdmin1ID) },
@@ -757,8 +758,9 @@ func TestCreateUser_DomainAdmin_D1DomainOK(t *testing.T) {
 	w := postToHandler(t, env.h, env.h.CreateUser,
 		http.MethodPost, "/admin/users",
 		url.Values{
-			"email":    {"newuser@" + testDomain1},
-			"password": {"pass123!"},
+			"email":            {"newuser@" + testDomain1},
+			"password":         {"pass123!"},
+			"password_confirm": {"pass123!"},
 		},
 		nil,
 		func(r *http.Request) *http.Request { return withDomainAdmin1(r, env.domainAdmin1ID) },
@@ -785,9 +787,10 @@ func TestCreateUser_DomainAdmin_CannotSetIsAdmin(t *testing.T) {
 	w := postToHandler(t, env.h, env.h.CreateUser,
 		http.MethodPost, "/admin/users",
 		url.Values{
-			"email":    {"sneaky@" + testDomain1},
-			"password": {"pass123!"},
-			"is_admin": {"1"},
+			"email":            {"sneaky@" + testDomain1},
+			"password":         {"pass123!"},
+			"password_confirm": {"pass123!"},
+			"is_admin":         {"1"},
 		},
 		nil,
 		func(r *http.Request) *http.Request { return withDomainAdmin1(r, env.domainAdmin1ID) },
@@ -1650,8 +1653,9 @@ func TestAdversarialSweep_AllEndpoints_DomainAdmin(t *testing.T) {
 		// CreateUser in d2 -> 403.
 		{name: "CreateUser/d2", fn: env.h.CreateUser, method: http.MethodPost,
 			body: url.Values{
-				"email":    {"newuser@" + testDomain2},
-				"password": {"pass123!"},
+				"email":            {"newuser@" + testDomain2},
+				"password":         {"pass123!"},
+				"password_confirm": {"pass123!"},
 			}, wantDenied: true},
 	}
 

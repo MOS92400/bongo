@@ -347,3 +347,25 @@ func TestAddDeviceWaitCopyOnlyForEnrolledAccounts(t *testing.T) {
 		t.Error("an account without two-factor is told to wait for a code")
 	}
 }
+
+// A new password over bcrypt's 72-byte limit is refused with its own flash
+// before any hash is computed, and changes nothing; a multibyte one counts
+// bytes, not characters.
+func TestChangePasswordTooLongIsRefused(t *testing.T) {
+	for name, pw := range map[string]string{
+		"73 ascii bytes":  strings.Repeat("a", 73),
+		"25 3-byte runes": strings.Repeat("€", 25),
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newLinkEnv(t, "mail.example.com")
+			f := url.Values{"current_password": {secPassword}, "new_password": {pw}, "confirm_password": {pw}}
+			w := e.post(t, e.h.ChangePassword, secUserA, "/settings/security/password", f)
+			if w.Code != http.StatusSeeOther || !strings.Contains(w.Header().Get("Location"), "security-password-long") {
+				t.Fatalf("response = %d %q, want the too-long flash", w.Code, w.Header().Get("Location"))
+			}
+			if g := e.profile(t, secUserA).SessionGeneration; g != 0 {
+				t.Errorf("session generation = %d, want 0", g)
+			}
+		})
+	}
+}

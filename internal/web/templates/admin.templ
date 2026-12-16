@@ -100,6 +100,8 @@ type AdminUserInfo struct {
 	// TempPassword is set only on the response to a password reset. It is
 	// rendered once and never stored, redirected or logged.
 	TempPassword string
+	// Error is a refused form, already translated (a refused new password).
+	Error string
 	// Kind is "resource" for a room or equipment account, "" for a person.
 	// ResourceType ("room" or "equipment") and Capacity describe a resource.
 	Kind         string
@@ -509,6 +511,16 @@ templ AdminUserList(users []AdminUserInfo, query, email, flash string) {
 type AdminUserFormOpts struct {
 	// DirectoryAvailable offers the Authentication choice on the create form.
 	DirectoryAvailable bool
+	// Error and the fields below re-render a refused create form. The
+	// password is never carried back.
+	Error       string
+	DisplayName string
+	Username    string
+	Domain      string
+	Email       string
+	QuotaBytes  string
+	// IsAdmin keeps a refused create form's administrator box ticked.
+	IsAdmin bool
 }
 
 templ AdminUserForm(user *AdminUserInfo, domains []DomainInfo, isNew bool, email, flash string) {
@@ -521,10 +533,20 @@ templ AdminUserFormWith(user *AdminUserInfo, domains []DomainInfo, isNew bool, e
 			if flash != "" {
 				@FlashMessage(flash, "success")
 			}
+			if isNew && opts.Error != "" {
+				<p class="admin-form-error" role="alert">{ opts.Error }</p>
+			}
+			if !isNew && user.Error != "" {
+				<p class="admin-form-error" role="alert">{ user.Error }</p>
+			}
 			if !isNew && user.TempPassword != "" {
-				<div class="flash flash-success" role="alert" aria-live="assertive">
+				<div class="password-reveal" role="status">
 					<p>{ t(ctx, "admin.tempPasswordNotice") }</p>
-					<p>{ t(ctx, "admin.tempPasswordLabel") }: <code id="temp-password">{ user.TempPassword }</code></p>
+					<p class="password-reveal-label">{ t(ctx, "admin.tempPasswordLabel") }</p>
+					<div class="password-reveal-row">
+						<code id="temp-password" class="password-reveal-value">{ user.TempPassword }</code>
+						<button type="button" class="btn-copy" data-copy-previous data-copied-label={ t(ctx, "common.copied") } aria-label={ t(ctx, "common.copy") } title={ t(ctx, "common.copy") }>{ t(ctx, "common.copy") }</button>
+					</div>
 				</div>
 			}
 			if isNew {
@@ -539,24 +561,24 @@ templ AdminUserFormWith(user *AdminUserInfo, domains []DomainInfo, isNew bool, e
 							<div class="admin-inline-form">
 								<div class="u-flex-1">
 									<label for="user_username" class="admin-inline-label">{ t(ctx, "admin.username") }</label>
-									<input type="text" name="username" id="user_username" required autocomplete="username" pattern="[^@]+" class="form-input u-m0"/>
+									<input type="text" name="username" id="user_username" required autocomplete="off" pattern="[^@]+" value={ opts.Username } class="form-input u-m0"/>
 								</div>
 								<div class="u-flex-1">
 									<label for="user_domain" class="admin-inline-label">{ t(ctx, "admin.domain") }</label>
 									<select name="domain" id="user_domain" required class="form-select u-m0">
 										for _, domain := range domains {
-											<option value={ domain.Name }>{ domain.Name }</option>
+											<option value={ domain.Name } selected?={ domain.Name == opts.Domain }>{ domain.Name }</option>
 										}
 									</select>
 								</div>
 							</div>
 						} else {
 							<label for="user_email">{ t(ctx, "auth.email") }</label>
-							<input type="email" name="email" id="user_email" class="form-input" required/>
+							<input type="email" name="email" id="user_email" class="form-input" value={ opts.Email } required/>
 						}
 					}
 					<label for="display_name" class="form-label">{ t(ctx, "admin.displayName") }</label>
-					<input type="text" name="display_name" id="display_name" class="form-input" value={ userDisplayName(user) }/>
+					<input type="text" name="display_name" id="display_name" class="form-input" value={ createFormDisplayName(user, opts) }/>
 					if isNew && opts.DirectoryAvailable {
 						<label for="auth_source" class="form-label">{ t(ctx, "admin.authSource") }</label>
 						<select name="auth_source" id="auth_source" class="form-select">
@@ -567,10 +589,13 @@ templ AdminUserFormWith(user *AdminUserInfo, domains []DomainInfo, isNew bool, e
 					}
 					if isNew {
 						<label for="password" class="form-label">{ t(ctx, "auth.password") }</label>
-						<input type="password" name="password" id="password" class="form-input" required?={ !opts.DirectoryAvailable } minlength="4"/>
+						<input type="password" name="password" id="password" class="form-input" required?={ !opts.DirectoryAvailable } minlength="8" maxlength="72" autocomplete="new-password"/>
+						<small class="u-text-muted u-font-078">{ t(ctx, "admin.passwordHint") }</small>
+						<label for="password_confirm" class="form-label">{ t(ctx, "settings.confirmPassword") }</label>
+						<input type="password" name="password_confirm" id="password_confirm" class="form-input" required?={ !opts.DirectoryAvailable } minlength="8" maxlength="72" autocomplete="new-password"/>
 					}
 					<label for="quota_bytes" class="form-label">{ t(ctx, "admin.quotaLabel") }</label>
-					<input type="number" name="quota_bytes" id="quota_bytes" class="form-input" value={ fmt.Sprint(userQuota(user)) } min="0"/>
+					<input type="number" name="quota_bytes" id="quota_bytes" class="form-input" value={ quotaValue(user, opts) } min="0"/>
 					if isResourceUser(user) {
 						<label for="capacity" class="form-label">{ t(ctx, "admin.resourceCapacity") }</label>
 						<input type="number" name="capacity" id="capacity" class="form-input" value={ fmt.Sprint(user.Capacity) } min="0" max="100000"/>
@@ -580,7 +605,7 @@ templ AdminUserFormWith(user *AdminUserInfo, domains []DomainInfo, isNew bool, e
 					} else {
 						<fieldset>
 							<label class="form-check">
-								<input type="checkbox" name="is_admin" value="1" checked?={ user != nil && user.IsAdmin } disabled?={ user != nil && user.AdminFromDirectory }/>
+								<input type="checkbox" name="is_admin" value="1" checked?={ (user != nil && user.IsAdmin) || (user == nil && opts.IsAdmin) } disabled?={ user != nil && user.AdminFromDirectory }/>
 								{ t(ctx, "admin.administrator") }
 							</label>
 							if user != nil && user.AdminFromDirectory {
@@ -619,11 +644,6 @@ templ AdminUserFormWith(user *AdminUserInfo, domains []DomainInfo, isNew bool, e
 						if isResourceUser(user) {
 							<a href={ templ.SafeURL(fmt.Sprintf("/admin/users/%s/bookings", user.UserID)) } class="btn-outline">{ t(ctx, "admin.resourceBookings") }</a>
 						} else if !isSharedUser(user) {
-							if !user.DirectoryAccount {
-								<form method="post" action={ templ.SafeURL(fmt.Sprintf("/admin/users/%s/reset-password", user.UserID)) }>
-									<button type="submit" class="btn-outline">{ t(ctx, "admin.resetPassword") }</button>
-								</form>
-							}
 							if user.TwoFactorEnabled {
 								<form hx-post={ fmt.Sprintf("/admin/users/%s/reset-2fa", user.UserID) } hx-confirm={ t(ctx, "admin.confirmResetTwoFactor") }>
 									<button type="submit" class="btn-outline">{ t(ctx, "admin.resetTwoFactor") }</button>
@@ -646,6 +666,27 @@ templ AdminUserFormWith(user *AdminUserInfo, domains []DomainInfo, isNew bool, e
 						</button>
 					</div>
 				</div>
+				if user.Kind == "" && !user.DirectoryAccount {
+					<div class="form-card">
+						<h3>{ t(ctx, "admin.resetPassword") }</h3>
+						<form method="post" action={ templ.SafeURL(fmt.Sprintf("/admin/users/%s/reset-password", user.UserID)) }>
+							<input type="hidden" name="mode" value="generate"/>
+							<button type="submit" class="btn-outline">{ t(ctx, "admin.generatePassword") }</button>
+						</form>
+						<p class="u-text-muted u-font-082 u-mt-1">{ t(ctx, "admin.setPasswordHeading") }</p>
+						<form method="post" action={ templ.SafeURL(fmt.Sprintf("/admin/users/%s/reset-password", user.UserID)) } autocomplete="off">
+							<input type="hidden" name="mode" value="set"/>
+							<label for="reset_new_password" class="form-label">{ t(ctx, "settings.newPassword") }</label>
+							<input type="password" name="new_password" id="reset_new_password" class="form-input" required minlength="8" maxlength="72" autocomplete="new-password"/>
+							<small class="u-text-muted u-font-078">{ t(ctx, "admin.passwordHint") }</small>
+							<label for="reset_confirm_password" class="form-label">{ t(ctx, "settings.confirmPassword") }</label>
+							<input type="password" name="confirm_password" id="reset_confirm_password" class="form-input" required minlength="8" maxlength="72" autocomplete="new-password"/>
+							<div class="u-flex u-gap-05 u-mt-1">
+								<button type="submit" class="btn-primary">{ t(ctx, "admin.setPassword") }</button>
+							</div>
+						</form>
+					</div>
+				}
 				if user.ExportAvailable {
 					@adminUserExport(user)
 				}
@@ -1599,6 +1640,22 @@ func userDisplayName(u *AdminUserInfo) string {
 		return ""
 	}
 	return u.DisplayName
+}
+
+// createFormDisplayName is the user's name, or a refused create form's.
+func createFormDisplayName(u *AdminUserInfo, opts AdminUserFormOpts) string {
+	if u == nil {
+		return opts.DisplayName
+	}
+	return u.DisplayName
+}
+
+// quotaValue is the quota input value: the stored one, or a refused form's.
+func quotaValue(u *AdminUserInfo, opts AdminUserFormOpts) string {
+	if u == nil && opts.QuotaBytes != "" {
+		return opts.QuotaBytes
+	}
+	return fmt.Sprint(userQuota(u))
 }
 
 func userQuota(u *AdminUserInfo) int64 {

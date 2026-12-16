@@ -260,7 +260,7 @@ func SecuritySettings(totpEnabled bool, email string, flash string, apps AppPass
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 10, "</label> <input type=\"password\" name=\"new_password\" id=\"new_password\" class=\"form-input\" required minlength=\"8\"> <small class=\"u-text-muted u-font-078\">")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 10, "</label> <input type=\"password\" name=\"new_password\" id=\"new_password\" class=\"form-input\" required minlength=\"8\" maxlength=\"72\" autocomplete=\"new-password\"> <small class=\"u-text-muted u-font-078\">")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
@@ -286,7 +286,7 @@ func SecuritySettings(totpEnabled bool, email string, flash string, apps AppPass
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 12, "</label> <input type=\"password\" name=\"confirm_password\" id=\"confirm_password\" class=\"form-input\" required minlength=\"8\"></div>")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 12, "</label> <input type=\"password\" name=\"confirm_password\" id=\"confirm_password\" class=\"form-input\" required minlength=\"8\" maxlength=\"72\" autocomplete=\"new-password\"></div>")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
