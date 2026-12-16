@@ -422,7 +422,7 @@ While any stage runs, watch `/metrics` (through the tunnel) for:
 |---|---|
 | `bongo_queue_depth`, `bongo_queue_oldest_pending_seconds` | Outbound queue backlog. |
 | `bongo_pipeline_incoming` | Accepted mail waiting for local delivery. A rising value means delivery is slower than acceptance; at `pipeline.max_incoming` SMTP defers with 451. Count delivered mail by this, not by SMTP replies. |
-| `bongo_search_index_backlog` | Search indexing falling behind. |
+| `bongo_search_index_backlog`, `bongo_search_index_oldest_pending_seconds`, `bongo_search_index_catchup_users` | Search indexing falling behind: commands queued, age of the oldest work not done, and users waiting for a catch-up from Pebble. The `/admin` dashboard shows them too. |
 | `bongo_raft_commit_lag_entries`, `bongo_raft_apply_seconds` | Write path pressure. |
 | `bongo_pebble_wal_fsync_seconds`, `bongo_pebble_write_stalls_total`, `bongo_pebble_compaction_debt_bytes` | Disk sync and compaction. |
 | `bongo_protocol_connections` | Open connections by protocol. |
@@ -461,9 +461,12 @@ the finding. `bongo_pebble_compactions_total` moved after a few thousand
 messages.
 `bongo_search_index_backlog` counts the commands waiting in the indexer's queue
 of 4096 and cannot read above that. Once the queue is full the state machine
-waits for space and slows the Raft apply (the log says `derived index queue
-full, waiting for the indexer`), so a flat 4095 means "at least this far
-behind".
+neither waits nor indexes inline: it marks the user for a catch-up from Pebble
+(the log says `derived index queue full, user marked for catch-up`). A flat 4095
+therefore means "at least this far behind", and the work beyond it shows in
+`bongo_search_index_catchup_users` (users waiting) and
+`bongo_search_index_oldest_pending_seconds` (age of the oldest work not done).
+Judge "the index kept up" on all three being zero, not on the backlog alone.
 
 Also watch the machines themselves: CPU, memory, disk latency (`iostat -x 5`)
 and free space on both.
@@ -524,6 +527,32 @@ lines reaching `bongo_smtp_messages_total`) and count the messages over IMAP.
 
 Files: `ramp-mail-smtp.json`, `ramp-mail-probe.json`,
 `ramp-mail-samples.jsonl`, `ramp-mail-raw.txt`, `sink-summary.json`.
+
+#### Delivery with the index keeping up (US-P2)
+
+Status: not yet measured. The target is the operator's to set from the US-P1
+baseline; no number is recorded in this repository and none was measured on the
+development machine.
+
+The measuring step is the baseline benchmark's delivery run (`loadgen bench`,
+docs/performance.md, "Baseline benchmark"). Run it on the US-P1 machine with the
+same flags as the baseline, then read `delivery.delivered_per_second` and
+`delivery.index_lag_at_end` in the report:
+
+- `delivered_per_second` is accepted messages over the time until the spool, the
+  outbound queue, `bongo_search_index_backlog` and
+  `bongo_search_index_catchup_users` had all been empty on four looks in a row,
+  so it counts the catch-ups, not only the queue.
+- `index_lag_at_end` is `backlog`, `oldest_pending_seconds` and `catchup_users`
+  read from `/metrics` right after that wait. All three zero means the index
+  kept up; anything else, or a drain timeout (the run is then marked invalid),
+  means it did not.
+- After the run, the probe's search-lag figure and its lost count (above) show
+  whether every probe message became searchable. A message missing from search
+  after the backlog drained is a failure of the criterion.
+
+The criterion passes when `delivered_per_second` reaches the operator's target
+with `index_lag_at_end` all zero and no message missing from search.
 
 ### 7.2 Ramp, scanning off
 

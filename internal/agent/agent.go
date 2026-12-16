@@ -270,6 +270,10 @@ type Agent struct {
 	// production.
 	webListenHook func(net.Listener)
 
+	// indexesCompleteHook, when set by a test, replaces the FSM's answer to
+	// whether the derived indexes are complete at shutdown. Nil in production.
+	indexesCompleteHook func() bool
+
 	// dmarcEvaluator overrides the DMARC evaluator of the agent antispam
 	// processor. Nil in production (a live-DNS evaluator is built); tests set
 	// it to stay offline.
@@ -1608,6 +1612,7 @@ func (a *Agent) Run(ctx context.Context) error {
 		}
 		adminH.SetStorageGate(a.storageGate())
 		adminH.SetDiskUsage(a.diskUsageSnapshot)
+		adminH.SetIndexLag(a.searchIndexLag)
 		updateStatus := a.updateCheckStatus()
 		adminH.SetUpdateCheck(updateStatus)
 		// The calendar handler is built after this group; resolve it per request.
@@ -5793,6 +5798,13 @@ func (a *Agent) Shutdown() error {
 	if indexesClean {
 		markerIndex = cluster.AppliedIndex(a.Store)
 	}
+	// A user the indexer never caught up (or whose catch-up failed) leaves
+	// entries Pebble has out of the indexes; no marker then, so the next start
+	// rebuilds them. The worker's drain normally finishes every catch-up.
+	if !a.derivedIndexesComplete() {
+		indexesClean = false
+		a.logger.Warn("fsm: search index catch-up unfinished at shutdown; the next start will rebuild the indexes")
+	}
 
 	// 6. Search manager.
 	if a.Search != nil {
@@ -6241,4 +6253,13 @@ func (a *Agent) logProxyTrust() {
 	if a.Config.Web.BehindTLSProxy {
 		a.logger.Warn("web.behind_tls_proxy is set but server.trusted_proxies is empty: X-Forwarded-For and X-Forwarded-Proto are ignored, so rate limits and lockout see the proxy's IP, HSTS is not emitted, and /metrics sees the proxy's private address; set server.trusted_proxies to the proxy's address")
 	}
+}
+
+// derivedIndexesComplete reports whether the FSM's derived indexes hold
+// everything Pebble does: no search catch-up is pending or failed.
+func (a *Agent) derivedIndexesComplete() bool {
+	if a.indexesCompleteHook != nil {
+		return a.indexesCompleteHook()
+	}
+	return a.Raft == nil || a.Raft.FSM == nil || a.Raft.FSM.DerivedIndexesComplete()
 }

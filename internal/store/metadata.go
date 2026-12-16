@@ -465,6 +465,13 @@ func (u *UserIndex) DeleteMail(mailGUID string) error {
 	return tx.Commit()
 }
 
+// MailGUIDs returns the GUIDs of every mail the derived index holds. A
+// catch-up compares them with Pebble to find messages deleted while the index
+// was not following.
+func (u *UserIndex) MailGUIDs() ([]string, error) {
+	return u.queryGUIDs(`SELECT guid FROM storeobject WHERE type = ?`, DocTypeMail)
+}
+
 // QueryByTag returns all mail GUIDs that have the given tag, ordered by mail_guid.
 func (u *UserIndex) QueryByTag(tag string) ([]string, error) {
 	rows, err := u.db.Query(`

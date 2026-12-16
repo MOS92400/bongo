@@ -221,6 +221,25 @@ step is in `docs/load-testing.md` ("Reconnect wave step").
   descriptors of both caches together and raise the search cap when its eviction
   counter climbs.
 
+## Search indexing keeps up with delivery (US-P2)
+
+Indexing is batched per user (one Bleve batch for many messages) and a message's
+indexed body is capped at 256 KiB (`store.MaxIndexedBodyBytes`). A full indexer
+queue no longer slows delivery: the apply never waits for it and never indexes
+inline; it marks the user, and the indexer re-indexes that user from Pebble
+later (`docs/design/search.md`, "A full queue: catch-up from Pebble"). Search
+lag is `bongo_search_index_backlog`, `bongo_search_index_oldest_pending_seconds`,
+`bongo_search_index_catchup_users` and `bongo_search_index_catchups_total`, and
+the `/admin` dashboard shows it to a global admin.
+A catch-up re-indexes the user's whole mailbox, not only the missed messages,
+so on a large mailbox it can hold the indexer for minutes.
+
+Not measured: the delivery-throughput criterion (delivery with the index keeping
+up at or above a target set from the US-P1 baseline). The operator sets the
+target and runs it on the US-P1 load-test machine; the run is described in
+`docs/load-testing.md` ("Delivery with the index keeping up"). Nothing here
+reports a figure for it, and none was measured on the development machine.
+
 ## Baseline benchmark
 
 `loadgen bench` is the fixed short benchmark that any change can be checked
@@ -271,7 +290,7 @@ and is removed afterwards unless `--bench-keep` is given or the run failed.
 
 | Figure | How it is computed |
 |---|---|
-| Delivered messages a second, index keeping up | Messages the SMTP generator got accepted, over the time from the first send until the pipeline spool (every file under `spool/` except `quarantine/` and `error/`), `bongo_queue_depth` and `bongo_search_index_backlog` were all empty on four looks 250 ms apart. The backlog gauge alone is not enough: when the indexer queue is full the server indexes inline and the gauge stays low. |
+| Delivered messages a second, index keeping up | Messages the SMTP generator got accepted, over the time from the first send until the pipeline spool (every file under `spool/` except `quarantine/` and `error/`), `bongo_queue_depth` and `bongo_search_index_backlog` were all empty on four looks 250 ms apart. The backlog gauge alone is not enough: when the indexer queue is full the server does not queue the message and does not index it inline; it marks the user for a catch-up from Pebble, so `bongo_search_index_catchup_users` (also required to be empty) shows the work the backlog gauge no longer counts. The report also carries `index_lag_at_end`, the three search lag gauges read right after the drain wait. |
 | Drain | The part of that window after the last message was accepted. |
 | Search lag, delivery delay | The delivery probe: one message every 2 s to its own account, timed until visible over IMAP and until found by SEARCH. Under this burst the lag is the index backlog. |
 | IMAP login and command latency, DAV latency | The `clients` summary (p50, p95, p99), from a log-linear histogram with about 6% resolution (log2 buckets, which read up to 2x high and moved in steps of 2x, before v0.19). DAV uses Basic auth with a password check on every request, so its login is the first authenticated request of each DAV client (`dav_login`); the other DAV operations are its commands. |

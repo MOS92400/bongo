@@ -36,6 +36,27 @@ type deliveryFigures struct {
 	// DrainSeconds is the part of the window after the last message was
 	// accepted: how long the server needed to catch up.
 	DrainSeconds float64 `json:"drain_seconds"`
+	// IndexLag is the search index lag read from /metrics right after the
+	// drain wait, as text ("backlog=0 oldest_pending_seconds=0
+	// catchup_users=0"): a reading to look at, not a figure to compare. Absent
+	// when the server does not expose the gauges.
+	IndexLag string `json:"index_lag_at_end,omitempty"`
+}
+
+// indexLagOf formats the search lag gauges of one scrape, or "" when the
+// server does not expose them.
+func indexLagOf(rec sampleRecord) string {
+	if rec.SearchBacklog == nil && rec.SearchOldest == nil && rec.SearchCatchup == nil {
+		return ""
+	}
+	v := func(p *float64) float64 {
+		if p == nil {
+			return 0
+		}
+		return *p
+	}
+	return fmt.Sprintf("backlog=%g oldest_pending_seconds=%g catchup_users=%g",
+		v(rec.SearchBacklog), v(rec.SearchOldest), v(rec.SearchCatchup))
 }
 
 // fetchFigures are exact percentiles of repeated UID FETCH of one known

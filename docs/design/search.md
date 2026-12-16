@@ -17,9 +17,27 @@ The documents go to `SearchManager.QueueMail` (`internal/store/search_pending.go
 
 Reason: Scorch writes and later merges a segment for every batch, at 10-15 ms of CPU however few documents the batch holds. A benchmark on an 8,000-message index gave 12.6 ms per message written one at a time against 0.34 ms in batches of 64. Merge-plan settings and the persister nap made no useful difference. Batching only what was already queued helped once the queue had backed up, but at moderate rates each message was still its own batch. In the 2026-12-08 load-test profile, segment merging was 27-43% of the CPU of a loaded 2-vCPU server. Before any batching, one Bleve write per message made search indexing the delivery limit at about 16 messages/s.
 
-When the queue (4,096 commands) is full, the apply waits for space instead of indexing the message itself: indexing on the apply path blocks just the same but writes one segment per message, and in the mixed-traffic load test that cut delivery to about 14 messages/s. Once the worker has returned (shutdown), an apply indexes inline, since nothing reads the queue any more.
+### A full queue: catch-up from Pebble
 
-Mixed versions: no Raft command, key, proto field or config change; each node indexes for itself.
+When the queue (4,096 commands) is full, the apply neither waits nor indexes the message itself. Waiting held up every writer behind the apply; indexing on the apply path writes one segment per message, which cut delivery to about 14 messages/s in the mixed-traffic load test. Instead `updateDerivedIndexes` marks the user in `indexCatchup` (`internal/cluster/fsm_catchup.go`) and returns. The entry is committed and already in Pebble, so the worker re-indexes that user from Pebble later (`rebuildUserMail`, `internal/cluster/fsm_rebuild.go`, sharing `mailRebuilder.indexMail` with the start-up rebuild so both write the same documents). While a user is marked, the apply queues nothing for them (the catch-up covers it). Only once the worker has returned (shutdown) does an apply index inline, since nothing reads the queue any more; that is not the queue-full case.
+
+Ordering, which is what keeps a message from coming back or going missing:
+
+1. The worker takes one marked user and, in one short critical section, bumps the user's generation and clears the mark. From then on the apply queues that user's commands again, tagged with the new generation.
+2. Only then does it read Pebble. What was applied before step 1 is in Pebble; what is applied after is queued and replays on top. Re-indexing a present message and deleting an absent one are both idempotent.
+3. The worker drops every queued item whose generation is older than the user's current one. Without that, a put queued before the user was marked could run after the catch-up and bring back a message whose delete was never queued.
+
+The catch-up indexes every message Pebble holds for the user, then removes from SQLite (`UserIndex.MailGUIDs` and `DeleteMail`, which also clears participants and tags) and Bleve (`BorrowedMailIndex.MailIDs`, contacts and events excluded) the messages Pebble no longer has. Indexing first and deleting after keeps the window in which a search is incomplete short: during a catch-up a search can miss the newest messages and can still return one deleted meanwhile, until the catch-up ends. Contacts and events are not touched; only their stores write those documents. A user whose profile is gone is skipped, so nothing is recreated for a deleted account.
+
+Cost: a catch-up re-indexes the user's whole mailbox (blob read, MIME parse, SQLite rows and a Bleve document per message), not only the messages it missed. On a large mailbox under sustained overload it can hold the worker for minutes, and more users may overflow meanwhile. A catch-up that cannot open the user's SQLite or search index, or cannot flush the search batch, fails rather than reporting success; a single message that cannot be indexed is logged and skipped, as in the start-up rebuild. An account deleted between the profile check and the borrow can get an empty index directory back; `ReconcileOrphanUsers` removes it.
+
+Fairness: the worker runs one catch-up after every 8 chunks (`catchupEveryChunks`) and whenever it is idle, so a queue that never empties cannot starve them. The mutex around the marks is held for map updates only, never across Pebble, SQLite or Bleve work.
+
+Crash and shutdown: the marks are in memory. After a crash there is no clean-shutdown marker, so the next start rebuilds every index from Pebble (`checkDerivedIndexes`); nothing is lost for good. On a clean shutdown the worker's drain empties the queue and then runs every pending catch-up before it returns. If a catch-up failed or one is still pending, `FSM.DerivedIndexesComplete` is false and `Agent.Shutdown` writes no marker, so the next start rebuilds. `WaitIdle` counts a marked user as in flight until the catch-up is done.
+
+Lag is visible: `bongo_search_index_backlog` (commands queued), `bongo_search_index_oldest_pending_seconds` (the oldest queued command or waiting user; the queue time is read from the local clock for this gauge only and is never replicated), `bongo_search_index_catchup_users` and `bongo_search_index_catchups_total`. The `/admin` dashboard (global admins only, as the whole page is) shows the same three figures as a row, or "not available" on a node without an indexer. There are counts and ages only; no user id is shown, labelled or logged beyond the existing `user` field of the catch-up log line.
+
+Mixed versions: no Raft command, key, proto field or config change; each node indexes for itself and reports its own lag. An older node still waits for queue space on overflow.
 
 ## Select all results
 

@@ -117,11 +117,11 @@ func TestIndexerBatchesQueuedMail(t *testing.T) {
 // TestIndexerChunkIsBounded checks that one chunk never holds more than
 // indexChunkMax commands, so one batch never grows without limit.
 func TestIndexerChunkIsBounded(t *testing.T) {
-	queue := make(chan *bongov1.RaftCommand, indexChunkMax*2)
+	queue := make(chan indexItem, indexChunkMax*2)
 	for i := range 2 * (indexChunkMax - 1) {
-		queue <- &bongov1.RaftCommand{Key: []byte(fmt.Sprintf("/user/u/mail/%d", i))}
+		queue <- indexItem{cmd: &bongov1.RaftCommand{Key: []byte(fmt.Sprintf("/user/u/mail/%d", i))}}
 	}
-	first := &bongov1.RaftCommand{Key: []byte("/user/u/mail/first")}
+	first := indexItem{cmd: &bongov1.RaftCommand{Key: []byte("/user/u/mail/first")}}
 	if got := len(takeIndexChunk(first, queue)); got != indexChunkMax {
 		t.Fatalf("first chunk = %d commands, want %d", got, indexChunkMax)
 	}
@@ -146,62 +146,6 @@ func TestIsMailKey(t *testing.T) {
 		if got := isMailKey([]byte(key)); got != want {
 			t.Errorf("isMailKey(%q) = %v, want %v", key, got, want)
 		}
-	}
-}
-
-// TestFullIndexQueueWaitsInsteadOfIndexingInline checks the back-pressure: an
-// apply that finds the queue full waits for space and leaves the message to
-// the worker, rather than indexing it on the apply path one message at a time.
-func TestFullIndexQueueWaitsInsteadOfIndexingInline(t *testing.T) {
-	old := indexQueueDepth
-	indexQueueDepth = 2
-	t.Cleanup(func() { indexQueueDepth = old })
-
-	env := newFSMTestEnv(t)
-	rec := &batchRecorder{gate: make(chan struct{}), started: make(chan struct{})}
-	env.fsm.SetSearchManager(rec)
-	ctx, cancel := context.WithCancel(context.Background())
-	env.fsm.StartIndexer(ctx)
-	t.Cleanup(func() { cancel(); env.fsm.StopIndexer() })
-
-	env.fsm.Apply(mailPutLog(t, 1, "u1", "first"))
-	<-rec.started
-	env.fsm.Apply(mailPutLog(t, 2, "u1", "a"))
-	env.fsm.Apply(mailPutLog(t, 3, "u1", "b")) // queue now full
-
-	applied := make(chan struct{})
-	go func() {
-		env.fsm.Apply(mailPutLog(t, 4, "u1", "c"))
-		close(applied)
-	}()
-	select {
-	case <-applied:
-		t.Fatal("Apply returned with the index queue full; it must wait for space")
-	case <-time.After(300 * time.Millisecond):
-	}
-	if got := rec.seen(); len(got) != 0 {
-		t.Fatalf("index writes while the worker was held: %q; the apply path must not index", got)
-	}
-
-	close(rec.gate)
-	select {
-	case <-applied:
-	case <-time.After(5 * time.Second):
-		t.Fatal("Apply still blocked after the worker freed space")
-	}
-	if !env.fsm.WaitIdle(10 * time.Second) {
-		t.Fatal("derived index backlog did not drain")
-	}
-	var guids []string
-	for _, op := range rec.seen() {
-		_, list, _ := strings.Cut(op, " ")
-		if strings.HasPrefix(op, "batch ") {
-			_, list, _ = strings.Cut(list, " ")
-		}
-		guids = append(guids, strings.Split(list, ",")...)
-	}
-	if want := []string{"first", "a", "b", "c"}; !slices.Equal(guids, want) {
-		t.Fatalf("indexed %q, want %q in order", guids, want)
 	}
 }
 

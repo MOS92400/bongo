@@ -6,6 +6,7 @@ package observability
 
 import (
 	"net/http"
+	"sync/atomic"
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promauto"
@@ -169,12 +170,66 @@ var UserDBEvictions = factory.NewCounter(
 
 // SearchIndexBacklog is the number of derived-index commands queued behind the
 // FSM indexer worker. It does not count the item being processed. When the
-// queue is full indexing falls back to inline and nothing is queued, so a
-// value pinned near the queue size is the saturation signal.
+// queue is full nothing waits and nothing is indexed inline: the user is marked
+// for a catch-up from Pebble (SearchIndexCatchupUsers), so a value pinned near
+// the queue size is the saturation signal.
 var SearchIndexBacklog = factory.NewGauge(
 	prometheus.GaugeOpts{
 		Name: "bongo_search_index_backlog",
 		Help: "Derived-index commands waiting for the FSM indexer worker, excluding the one in progress.",
+	},
+)
+
+// SearchIndexCatchups counts per-user catch-ups the indexer has run after its
+// queue overflowed.
+var SearchIndexCatchups = factory.NewCounter(
+	prometheus.CounterOpts{
+		Name: "bongo_search_index_catchups_total",
+		Help: "Per-user search index catch-ups from Pebble run after the indexer queue overflowed.",
+	},
+)
+
+var searchLag atomic.Pointer[searchLagSource]
+
+type searchLagSource func() (oldestSeconds float64, catchupUsers int)
+
+// SetSearchIndexLagSource points the search lag gauges at an FSM. The returned
+// function unhooks it, and only if it is still the current source.
+func SetSearchIndexLagSource(fn func() (oldestSeconds float64, catchupUsers int)) (clear func()) {
+	src := searchLagSource(fn)
+	searchLag.Store(&src)
+	return func() { searchLag.CompareAndSwap(&src, nil) }
+}
+
+// SearchIndexOldestPendingSeconds is the age of the oldest derived-index work
+// not yet done (queued command or user awaiting catch-up); 0 when caught up.
+var SearchIndexOldestPendingSeconds = factory.NewGaugeFunc(
+	prometheus.GaugeOpts{
+		Name: "bongo_search_index_oldest_pending_seconds",
+		Help: "Age in seconds of the oldest derived-index work not yet done on this node; 0 when the index is caught up.",
+	},
+	func() float64 {
+		if p := searchLag.Load(); p != nil {
+			age, _ := (*p)()
+			return age
+		}
+		return 0
+	},
+)
+
+// SearchIndexCatchupUsers is the number of users whose index awaits a catch-up
+// from Pebble because the indexer queue overflowed.
+var SearchIndexCatchupUsers = factory.NewGaugeFunc(
+	prometheus.GaugeOpts{
+		Name: "bongo_search_index_catchup_users",
+		Help: "Users whose search index awaits a catch-up from Pebble after the indexer queue overflowed.",
+	},
+	func() float64 {
+		if p := searchLag.Load(); p != nil {
+			_, n := (*p)()
+			return float64(n)
+		}
+		return 0
 	},
 )
 

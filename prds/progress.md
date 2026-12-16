@@ -2175,3 +2175,10 @@ Asked about the tag, the operator reversed decision 21: both findings fixed firs
 - PATTERN: [security] A global admission semaphore must never be held across attacker-paced I/O; read the first client bytes outside the slot and take it only around the CPU-bound part.
 - PATTERN: [security] When saturation produces a distinct answer (busy), every branch, dummy-hash paths included, must reach it the same way, or busy-vs-bad-credentials becomes an existence oracle.
 - PATTERN: [go] go-imap and go-smtp type-assert `*tls.Conn`: a capped TLS listener must return the real type, replaying peeked bytes through a wrapper of the raw conn underneath.
+
+## 2026-12-16: 57.3 US-P2 index catch-up (v0.20.0)
+- A full indexer queue now marks the user (`indexCatchup`, `internal/cluster/fsm_catchup.go`) and Apply returns; the worker re-indexes the user from Pebble with `rebuildUserMail`, sharing `mailRebuilder.indexMail` with the start-up rebuild. The generation is bumped and the mark cleared before Pebble is read; queued items from an older generation are dropped. One catch-up every 8 chunks and when idle. The shutdown drain runs pending catch-ups; `Agent.Shutdown` writes no marker when `DerivedIndexesComplete` is false.
+- Advisor review MINOR. Fixed by the orchestrator: a catch-up that could not borrow or flush the index logged and reported success, so the marker could be written over a missing backlog (now returned as a failure; a single bad message still logs and skips); the marker rule had no test (agent seam `indexesCompleteHook`, both new tests mutation-checked); "1 users" plural wording; misplaced doc comment; catch-up cost documented.
+- Delivery target not set or measured; the bench waits for catch-ups and reports `index_lag_at_end`.
+- PATTERN: [durability] A recovery path that logs and continues must still report failure upward when the failure means the recovery did not happen; otherwise a "clean" marker gets written over missing data.
+- PATTERN: [concurrency] Mark-and-catch-up with a generation counter: clear the mark and bump the generation before reading the source of truth, and drop queued work from older generations.

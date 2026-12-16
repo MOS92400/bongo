@@ -283,7 +283,7 @@ in Phase S its effect on speed, measured by US-P1.
 **Size:** L. **Needs:** US-P1, US-S2.
 
 **Acceptance Criteria:**
-- [ ] The FSM never indexes inline because the queue is full: indexing is
+- [x] The FSM never indexes inline because the queue is full: indexing is
       batched per user (one Bleve batch for many messages), and a full queue
       makes the indexer catch up from Pebble later instead of blocking or
       running inside Apply. Search lag is a metric and visible on `/admin`.
@@ -294,7 +294,7 @@ in Phase S its effect on speed, measured by US-P1.
 - [ ] On the US-P1 machine, delivery with the index keeping up is at least
       the target set from the baseline (open question 1; first guess: twice
       the v0.17.0 figure).
-- [ ] No message is missing from search after the backlog drains (the
+- [x] No message is missing from search after the backlog drains (the
       existing probe check), and a crash during a backlog loses no index
       entry for good (the rebuild or catch-up finds it).
 
@@ -305,6 +305,17 @@ only, not shown on `/admin`. Body text is capped at 256 KiB
 (box ticked). Delivery reached about 27 messages/s against about 16 (1.7x, short of
 the 2x guess; no target set). The soak found every probe message by search,
 but its index backlog never exceeded 5, so no drained-backlog check yet.
+
+**Status (2026-12-16, 57.3):** a full queue no longer holds up Apply: the
+user is marked and the indexer re-indexes them from Pebble later (generation
+tags drop stale queued work; `docs/design/search.md`, "A full queue:
+catch-up from Pebble"). Lag is four metrics and a row on `/admin`. Tests pin
+overflow to catch-up to searchable, deletes reconciled, a deleted account
+left alone, the shutdown drain, and no clean-shutdown marker after a failed
+or unfinished catch-up (a crash rebuilds as before). The delivery target is
+still to be set by the operator and the run made on the US-P1 machine; the
+bench now waits for catch-ups and reports `index_lag_at_end`
+(`docs/load-testing.md`).
 
 #### US-P3: Logins do not collapse under a reconnect wave
 **Size:** M. **Needs:** US-P1.
@@ -806,6 +817,10 @@ Not planned:
   a higher size threshold) before the default is reconsidered.
 - (US-S5) Measure compression on a real mail corpus and at medium scale; the
   54% is synthetic text, and the bench's own mix saved 16.4%.
+- (US-P2) A catch-up re-indexes the user's whole mailbox, not only the
+  messages it missed; skip messages whose indexed state already matches.
+- (US-P2) The catch-up and the start-up rebuild pass no spam score to the
+  index (`spam_score` is mapped but no query uses it yet).
 - (US-P3) The verified-credential cache holds a fixed 65,536 entries (about
   10 MiB), not a configurable or derived bound.
 - (US-P3) loadgen classes a handshake-cap close on implicit TLS as

@@ -185,12 +185,18 @@ type drainState struct {
 	Spool   int
 	Queue   float64
 	Backlog float64
+	// Catchup is the users waiting for an index catch-up from Pebble. It is
+	// not in Backlog: when the indexer queue is full the server marks the user
+	// and returns, so the backlog gauge alone can read zero with work pending.
+	Catchup float64
 }
 
-func (d drainState) empty() bool { return d.Spool == 0 && d.Queue == 0 && d.Backlog == 0 }
+func (d drainState) empty() bool {
+	return d.Spool == 0 && d.Queue == 0 && d.Backlog == 0 && d.Catchup == 0
+}
 
 // waitDrained polls every interval until the spool, the outbound queue and the
-// search index backlog have all been empty for the given number of looks in a
+// search index backlog and catch-up users have all been empty for the given number of looks in a
 // row, or the timeout passes. It returns the time of the first empty look of
 // that streak and whether it timed out. A server that does not expose the
 // queue or backlog gauges is judged on the spool alone.
@@ -214,6 +220,9 @@ func (b *benchProbe) waitDrained(ctx context.Context, dataDir string, interval t
 		}
 		if rec.SearchBacklog != nil {
 			st.Backlog = *rec.SearchBacklog
+		}
+		if rec.SearchCatchup != nil {
+			st.Catchup = *rec.SearchCatchup
 		}
 		if st.empty() {
 			if run == 0 {

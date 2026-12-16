@@ -246,6 +246,7 @@ func (e *benchEnv) load(ctx context.Context, runDir string, pr *benchProbe, srv 
 		AcceptedMessages: accepted, WindowSeconds: end.Sub(tSend).Seconds(),
 		DeliveredPerSecond: deliveredPerSecond(accepted, tSend, end),
 		DrainSeconds:       maxF(end.Sub(tSendEnd).Seconds(), 0),
+		IndexLag:           indexLagOf(s1),
 	}
 	r.DrainedIn = x.Delivery.DrainSeconds
 	var why string
