@@ -1305,6 +1305,11 @@ func InOrBelowJunk(mailbox string) bool {
 	return inOrBelow(mailbox, []string{"Junk"})
 }
 
+// InOrBelowTrash reports whether mailbox is Trash or a folder below it.
+func InOrBelowTrash(mailbox string) bool {
+	return inOrBelow(mailbox, []string{"Trash"})
+}
+
 // inOrBelow reports whether mailbox is one of names or a folder below one.
 // "Trash/Old" is below Trash; "Trashcan" is not.
 func inOrBelow(mailbox string, names []string) bool {

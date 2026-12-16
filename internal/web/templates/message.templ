@@ -301,6 +301,33 @@ templ senderBar(msg MessageDetail, mailboxes []MailboxInfo, opts viewOpts) {
 					@Icon("archive", "")
 				</button>
 			}
+			if isInJunk(msg) {
+				<button
+					type="button"
+					class="msg-act msg-act-text"
+					data-action="not-spam"
+					hx-post={ fmt.Sprintf("/mail/%s/%d/not-spam", encMailbox(msg.Mailbox), msg.UID) }
+					hx-target="#main-content"
+					aria-label={ t(ctx, "mail.notSpamButton") }
+					title={ t(ctx, "mail.notSpamButton") }
+				>
+					@Icon("alert", "")
+					<span class="msg-act-label">{ t(ctx, "mail.notSpamButton") }</span>
+				</button>
+			} else {
+				<button
+					type="button"
+					class="msg-act msg-act-text"
+					data-action="spam"
+					hx-post={ fmt.Sprintf("/mail/%s/%d/spam", encMailbox(msg.Mailbox), msg.UID) }
+					hx-target="#main-content"
+					aria-label={ t(ctx, "mail.spamButton") }
+					title={ t(ctx, "mail.spamButton") }
+				>
+					@Icon("alert", "")
+					<span class="msg-act-label">{ t(ctx, "mail.spamButton") }</span>
+				</button>
+			}
 			<button
 				type="button"
 				class="msg-act msg-act-danger"
@@ -441,6 +468,17 @@ func isInArchive(msg MessageDetail) bool {
 		real = msg.Mailbox
 	}
 	return real == "Archive"
+}
+
+// isInJunk reports whether the message lives in Junk or a folder below it, so
+// the toolbar offers "Not spam" instead of "Spam". Like isInArchive it reads the
+// real mailbox, because Mailbox can be a virtual one.
+func isInJunk(msg MessageDetail) bool {
+	real := msg.RealMailbox
+	if real == "" {
+		real = msg.Mailbox
+	}
+	return store.InOrBelowJunk(real)
 }
 
 // moreMenuID returns a DOM id unique per message within a thread. The mailbox

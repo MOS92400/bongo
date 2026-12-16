@@ -38,6 +38,7 @@ type spamEnv struct {
 	h       *MailHandler
 	ps      *store.PebbleStore
 	bayes   *antispam.BayesFilter
+	blobs   *store.BlobStore
 	applier *bayesFailApplier
 	uid     uint32
 	guid    string
@@ -69,8 +70,8 @@ func newSpamEnv(t *testing.T) *spamEnv {
 	h := NewMailHandler(ps, bs, mailboxes, discardLogger())
 	h.SetApplier(applier)
 	bayes := antispam.NewBayesFilter(ps, applier)
-	h.SetBayes(bayes)
-	return &spamEnv{h: h, ps: ps, bayes: bayes, applier: applier, uid: uid, guid: fmt.Sprintf("m-user1-%d", len(raw))}
+	h.SetSpamReporter(antispam.NewReporter(ps, bs, bayes, nil, nil))
+	return &spamEnv{h: h, ps: ps, blobs: bs, bayes: bayes, applier: applier, uid: uid, guid: fmt.Sprintf("m-user1-%d", len(raw))}
 }
 
 func (e *spamEnv) post(t *testing.T, mailbox, action string) *httptest.ResponseRecorder {
@@ -152,7 +153,7 @@ func TestMarkSpam_RepeatAndReclassify(t *testing.T) {
 
 func TestMarkSpam_TrainingRateLimited(t *testing.T) {
 	e := newSpamEnv(t)
-	e.h.SetTrainLimiter(internalmail.NewRateLimiter(1))
+	e.h.SetSpamReporter(antispam.NewReporter(e.ps, e.blobs, e.bayes, internalmail.NewRateLimiter(1), nil))
 
 	if w := e.post(t, "INBOX", "spam"); w.Code != http.StatusOK {
 		t.Fatalf("first status = %d", w.Code)
@@ -220,5 +221,26 @@ func TestMarkSpam_UnreadableMessageFailsRequest(t *testing.T) {
 				t.Errorf("TrainedCount = %d, want 0", n)
 			}
 		})
+	}
+}
+
+// A repeat of the same report is not a new training action: it must not spend
+// the shared budget, so it cannot trigger the "training skipped" notice.
+func TestMarkSpam_RepeatDoesNotSpendTheBudget(t *testing.T) {
+	e := newSpamEnv(t)
+	e.h.SetSpamReporter(antispam.NewReporter(e.ps, e.blobs, e.bayes, internalmail.NewRateLimiter(1), nil))
+
+	if w := e.post(t, "INBOX", "spam"); w.Code != http.StatusOK {
+		t.Fatalf("first status = %d", w.Code)
+	}
+	w := e.post(t, "Junk", "spam")
+	if w.Code != http.StatusOK {
+		t.Fatalf("repeat status = %d", w.Code)
+	}
+	if loc := w.Header().Get("HX-Redirect"); strings.Contains(loc, "training-skipped") {
+		t.Errorf("repeat report was treated as a new training action: %q", loc)
+	}
+	if got := e.bayes.TrainedCount("user1"); got != 1 {
+		t.Errorf("TrainedCount = %d, want 1", got)
 	}
 }

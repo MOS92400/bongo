@@ -344,6 +344,11 @@ type Agent struct {
 	subscriptionClient *netx.Client
 	// oneClickClient is the one-click unsubscribe poster; tests read its options.
 	oneClickClient *netx.Client
+
+	// spamRep is the one reporter behind web and IMAP spam reports, built on
+	// first use by spamReporter. spamLearner is its optional rspamd learner.
+	spamRep     *antispam.Reporter
+	spamLearner *antispam.Learner
 	// fetchCancel stops the remote-account fetch worker; fetchClient is its
 	// SSRF-safe protocol client (tests read its dialer).
 	fetchCancel context.CancelFunc
@@ -1840,11 +1845,7 @@ func (a *Agent) Run(ctx context.Context) error {
 			if a.Contacts != nil {
 				mailH.SetContacts(a.Contacts)
 			}
-			bayesFilter := antispam.NewBayesFilter(a.Store, a)
-			mailH.SetBayes(bayesFilter)
-			// 120 training actions per user per hour: each costs a Raft entry
-			// and up to ~2k Pebble reads in the FSM.
-			mailH.SetTrainLimiter(mail.NewRateLimiter(120))
+			mailH.SetSpamReporter(a.spamReporter())
 			// One-click unsubscribe: the safe client keeps its default options
 			// (no private networks) because the URL comes from any sender.
 			// The limiter is in memory, so the budget is per node.
@@ -2774,6 +2775,9 @@ func (a *Agent) Run(ctx context.Context) error {
 		}
 		a.IMAP.SetStorageGate(a.storageGate())
 		a.IMAP.SetACLStore(a.ACL)
+		// The same reporter the web handlers use, so a client report and a
+		// web report share one training budget.
+		a.IMAP.SetSpamReporter(a.spamReporter())
 		a.wireIMAPSharing(sharedResolver)
 		a.IMAP.SetConnectionLimits(a.Config.IMAP.MaxConnections, a.Config.IMAP.MaxConnectionsPerIP)
 		a.IMAP.SetTLSHandshakeGate(a.tlsHandshakes)
@@ -5745,6 +5749,8 @@ func (a *Agent) Shutdown() error {
 	if !a.listenersClosed {
 		a.listenersClosed = true
 		errs = a.closeListenersAndStopWorkers()
+		// Listeners are closed, so nothing queues a report any more.
+		a.spamLearner.Close()
 	}
 
 	if err := a.waitForWorkers(); err != nil {
@@ -6268,4 +6274,26 @@ func (a *Agent) derivedIndexesComplete() bool {
 		return a.indexesCompleteHook()
 	}
 	return a.Raft == nil || a.Raft.FSM == nil || a.Raft.FSM.DerivedIndexesComplete()
+}
+
+// trainsPerUserPerHour is the budget for spam reports, from the web and from
+// mail clients together: each costs a Raft entry and up to ~2k Pebble reads in
+// the FSM. The limiter is in memory, so the budget is per node.
+const trainsPerUserPerHour = 120
+
+// spamReporter returns the single Reporter that turns spam reports into Bayes
+// training. The web handlers and the IMAP server both take this instance so
+// they share one limiter. With antispam.rspamd.learn_enabled it also feeds
+// rspamd's controller. It is built during startup, on one goroutine.
+func (a *Agent) spamReporter() *antispam.Reporter {
+	if a.spamRep != nil {
+		return a.spamRep
+	}
+	rs := a.Config.Antispam.Rspamd
+	if rs.LearnEnabled {
+		a.spamLearner = antispam.NewLearner(rs.RspamdLearnURL(), rs.LearnPassword, a.logger)
+	}
+	a.spamRep = antispam.NewReporter(a.Store, a.Blobs, antispam.NewBayesFilter(a.Store, a),
+		mail.NewRateLimiter(trainsPerUserPerHour), a.spamLearner)
+	return a.spamRep
 }

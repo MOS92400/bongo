@@ -549,6 +549,12 @@ func (a *imapDirectApplier) ApplyCommand(cmd *bongov1.RaftCommand, _ time.Durati
 	}
 	pending := store.PrepareNotify(a.store, notifier, cmd, nil)
 
+	// Bayes training is a composite command; stored literally it would leave
+	// no marker and every "was not trained" assertion would pass vacuously.
+	if cmd.Op == bongov1.Op_OP_PUT && store.IsBayesSyntheticCommand(cmd.Key) {
+		return store.ApplyBayesTrainCommand(a.store, cmd)
+	}
+
 	// Grants are revoked with a synthetic command; stored literally it would
 	// leave the grant behind and a revoke assertion would pass vacuously.
 	if cmd.Op == bongov1.Op_OP_PUT && store.IsACLSyntheticCommand(cmd.Key) {
