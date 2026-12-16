@@ -437,15 +437,24 @@ at-least-once. Scanner outages return a verdict, never a temporary error
 **Size:** S. **Needs:** US-013.
 
 **Acceptance Criteria:**
-- [ ] An integration test backs up a node with mail, calendars, contacts,
+- [x] An integration test backs up a node with mail, calendars, contacts,
       grants and settings, restores into an empty data directory, and checks
       every account reads the same over IMAP, CalDAV, CardDAV and the web.
-- [ ] `docs/` has one restore runbook for a single node, tested by that test.
+- [x] `docs/` has one restore runbook for a single node, tested by that test.
 
 **Status at v0.19.2:** partly met. `test/integration/restore_test.go` covers
 mail over IMAP only, not calendars, contacts, grants, settings, CalDAV,
 CardDAV or the web, and not a restore into an empty data directory.
 `docs/backup.md` covers per-user restore, not a node runbook.
+
+**Status (2026-12-16, 57.6):** done. `TestNodeRestoreEndToEnd` seeds two
+accounts (mail in three folders with flags and a keyword, two calendar
+events, a contact, an accepted calendar share, a web-editable setting),
+stops the node, archives the data directory with `tar`, deletes it, and
+restores into an empty directory on new ports. IMAP, CalDAV, CardDAV and the
+web read the same; a second restore without the indexes and marker logs a
+rebuild of all 10 mails. Per-user restore stays mail-only by design: the node
+copy is the disaster-recovery path. Runbook: `docs/node-restore.md`.
 
 #### US-R3: The open single-node follow-ups are closed or accepted
 **Size:** M.
@@ -845,6 +854,12 @@ Not planned:
   messages it missed; skip messages whose indexed state already matches.
 - (US-P2) The catch-up and the start-up rebuild pass no spam score to the
   index (`spam_score` is mapped but no query uses it yet).
+- (US-R2) A clean-shutdown marker left next to missing index directories is
+  not detected: the start skips the rebuild and the web lists and search come
+  back empty. The runbook says to delete the marker; the start could check
+  that `metadata/` and `search/` exist.
+- (US-R2) The node restore test proves password hashes travel (IMAP login),
+  not app passwords or TOTP secrets.
 - (US-R1) A store error in the recipient resolver or a preferences read
   before the first write still drops or skips the recipient; mark those
   temporary once their callers can tell a missing record from a failed read.
