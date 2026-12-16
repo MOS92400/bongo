@@ -2195,3 +2195,10 @@ Asked about the tag, the operator reversed decision 21: both findings fixed firs
 - Advisor review MINOR. Fixed by the orchestrator: the SRS bounce relay is an outbound enqueue inside the recipient loop and was repeated on retry (now a `rcpt|srs` progress key, test mutation-checked); the error added to the fail and retry log lines; doc said an older binary drops `delivered_destinations` (protobuf keeps unknown fields; it ignores them). Resolver and prefs read errors left permanent, logged in 8.2.
 - PATTERN: [idempotency] A per-envelope progress list must cover every side effect inside the loop, outbound enqueues included, not only mailbox writes.
 - PATTERN: [spool] Defer a spool entry by its file time in the directory it already lives in, so every scanner of that directory (GC, older binaries) keeps working unchanged.
+
+## 2026-12-16: 57.6 US-R2 node restore end to end (v0.20.0)
+- Per-user backup and restore is mail-only by design, so the node runbook is the cold copy of `storage.data_dir` (deploy/README section 10). `TestNodeRestoreEndToEnd` runs the runbook's real `tar` commands and checks IMAP, CalDAV, CardDAV, the web, the grant and the setting on the restored node. No restore bug found; no production code changed.
+- Review MINOR. Fixed by the orchestrator: the no-indexes subtest now asserts the rebuild log line and the 10 mails; the Raft port moved into `sharedAssignFreePorts` so a port-race retry redraws it. The undetected stale marker and the untested app-password/TOTP carry-over are in 8.2.
+- Also in this session: three CI flakes fixed in tests (PR #324): the reminder agent's port race, the POP3 delivery helper's fixed sleep, and POP3 session tests closing Pebble under a running login.
+- PATTERN: [testing] Server-role integration nodes refuse plaintext IMAP AUTH; use implicit TLS. Do not use example.com as a test sender outside the dev role: its DMARC p=reject quarantines the mail through live DNS.
+- PATTERN: [testing] A test helper that waits a fixed time for asynchronous delivery is a flake on a slow runner; poll the state it waits for.

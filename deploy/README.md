@@ -424,7 +424,12 @@ docker compose start bongo
 ```
 
 Restore = extract the tarball back into `./data`. The SQLite and Bleve indexes
-are rebuildable from Pebble + blobs, so a Pebble + blobs copy is sufficient.
+are rebuildable from Pebble + blobs, so a Pebble + blobs copy is sufficient
+when `derived-indexes.clean` is deleted from the restored `data/`. The full
+runbook, including what the archive does not hold (session secret, fetch
+credentials key, DKIM key, certificates), is in
+[docs/node-restore.md](../docs/node-restore.md) and is tested by
+`TestNodeRestoreEndToEnd`.
 
 ---
 
