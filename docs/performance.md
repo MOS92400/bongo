@@ -240,6 +240,168 @@ target and runs it on the US-P1 load-test machine; the run is described in
 `docs/load-testing.md` ("Delivery with the index keeping up"). Nothing here
 reports a figure for it, and none was measured on the development machine.
 
+## Memory under backlog (US-P5)
+
+Status: the bound is **not yet measured** on the production machine type. One local profile on a development machine was run (see "Local profile" below); the budget rows it could check are corrected from it, and the rest are still formulas. The operator sets the bound from the US-P1
+baseline using the "Peak RSS under backlog" step in `docs/load-testing.md`
+(section 7.7a). This section lists what is bounded, by what, and what could
+explain the one unexplained observation.
+
+### Profiling tools (nothing new was added)
+
+`telemetry.pprof` mounts `net/http/pprof` on the loopback control router only
+(`internal/agent/pprof.go`; `TestNoServerServesDefaultServeMux` guards the
+public side). The Go collector is registered, so `go_memstats_*` and
+`process_resident_memory_bytes` are on `/metrics`. Split RSS into Go heap
+(`go_memstats_heap_inuse_bytes`), non-Go anonymous memory (anon RSS minus the memory Go
+retains, `go_memstats_sys_bytes` minus `go_memstats_heap_released_bytes`) and file-backed memory. A heap profile alone cannot
+explain RSS, because two holders are invisible to it: the SQLite page cache
+(the modernc driver allocates through its own libc emulation, outside the Go
+heap) and mmapped Bleve zap segments and bbolt files (file-backed, reclaimable
+by the kernel). Record the OS of every figure: macOS RSS is not comparable
+with Linux anon and file figures.
+
+### Memory budget
+
+Worst cases at the default caps. "Bound" is what the code enforces; the last
+column is a formula, not a measurement.
+
+| Component | Bound | Worst case at defaults |
+|---|---|---|
+| Pebble block cache | `storage.pebble.cache_size` (256MB) | 256 MiB, **inside the Go heap** in release binaries and the image: both are built with `CGO_ENABLED=0`, and Pebble v1.1.5 then allocates cache values with `make` (`internal/cache/value_normal.go`). It is counted in `go_memstats_heap_inuse_bytes` and `GOMEMLIMIT` covers it. Only a cgo build puts it in C memory outside the Go heap |
+| Pebble memtables | Pebble v1.1.5 defaults, not set by Bongo: `MemTableSize` 4 MiB x `MemTableStopWritesThreshold` 2 | 8 MiB, inside the Go heap in a `CGO_ENABLED=0` build (`internal/manual.New` is `make` without cgo); the local profile shows 8 MB there |
+| SQLite page caches | `storage.max_open_user_dbs` (256) x 1 connection (`SetMaxOpenConns(1)`) x `sqliteCacheSizeKiB` (2048 KiB, explicit `PRAGMA cache_size`) | 512 MiB, outside the Go heap and outside `go_memstats_sys_bytes`: modernc's libc `malloc` takes anonymous `mmap` pages through `modernc.org/memory`. A cache only fills to the size of its database, so small mailboxes stay well below 2 MiB each. `system.db` adds one more cache |
+| Bleve indexes | `storage.max_open_search_indexes` (128) x per-index cost; unpersisted scorch segments stay in memory while the single persister worker lags (`NumPersisterWorkers` 1) | per-index anon cost not yet measured; zap and bbolt mmap is file-backed and counted separately |
+| Indexer queue | `indexQueueDepth` 4096 commands; a full queue marks the user for catch-up from Pebble instead of blocking Apply (catch-up state is per user) | 4096 x size of one `RaftCommand`; composite deliver and append commands carry `MailMeta` and a blob reference, not message bodies. The largest payload is not yet measured |
+| Pipeline | `pipeline.workers` (5) x one message in flight each | 5 x `smtp.max_message_size` (25MB) = 125 MiB if a worker holds a whole message; the spool is a directory, not memory. Checked: `spool.List`, which reads every envelope, has one caller, the error-purge path (`internal/pipeline/errorpurge.go`), and none on the incoming path. Whether a stage holds more than one copy of a message per worker is unconfirmed and not profiled |
+| Verified-credential cache | `verifiedCacheMax` 65,536 entries x about 150 bytes (`docs/design/auth.md`) | about 10 MiB |
+| Go GC headroom | no `GOMEMLIMIT`: the heap can reach about twice the live heap before a cycle ends | up to 2x the live Go heap |
+
+Total anonymous worst case at defaults, adding the rows with a figure: about
+256 + 512 + 125 + 10 MiB, plus the Go live heap times two, plus the unmeasured
+Bleve and queue rows. Set `GOMEMLIMIT` (a soft limit on the Go heap) in the
+systemd unit or the compose `environment` as the operator's tool when the
+machine has a hard limit. In a release build it covers the Pebble block cache
+and memtables, so set it above 256 MiB plus the live heap or the GC will run
+continuously; it does not cover the SQLite cache, so leave room for that too. No config key was added: the SQLite cache is a constant because 2 MiB per
+open database fits every deployment, and `max_open_user_dbs` already scales it.
+
+What changed in this task: the SQLite page cache size was SQLite's default
+(2 MiB, implicit). It is now explicit in `internal/store/metadata.go` as 2048 KiB, and
+`TestSQLiteCachePragmas` reads it back so a driver or default change cannot
+move the budget unnoticed. SQLite's own default is 2000 KiB, so the value is
+about 2% larger and close to the old one; throughput is not expected to change
+and was not measured. `mmap_size(0)` is also written out, but it is already the
+default, so it documents the choice and guards nothing; a smaller value was not chosen without a throughput
+measurement, because the index worker is single. Existing files are unaffected
+(`page_size` and `auto_vacuum` were not touched). No scorch option was added:
+`MemoryPressurePauseThreshold` and the persister nap options would be tuning
+without a measurement, and changing them reaches existing indexes.
+
+Older binaries: nothing here is written to Raft or Pebble and no config key
+exists, so mixed-version clusters are unaffected.
+
+### The 3.2 GB observation
+
+One dry run (no memory limit, 20 accounts, pipeline backlogged after 22,000
+messages) reached 3.2 GB resident and was not repeated. It predates the
+rebuild fix (#298) and the indexer change (a full queue no longer blocks
+Apply). These are candidates ranked by evidence, not a settled cause:
+
+1. Go GC headroom with no memory limit, on top of a live heap that grew with
+   the backlog. Consistent with RSS well above live data; it needs a repeat
+   with `go_memstats_heap_inuse_bytes` beside RSS to confirm.
+2. The indexer blocking Apply with a deep backlog and unpersisted scorch
+   segments held in memory while the persister lagged. The first part is fixed
+   by 57.3; the second is bounded only by the rate of the persister.
+3. mmapped Bleve segments and bbolt files counted in RSS. These are
+   file-backed and reclaimable, so they inflate RSS without being a leak.
+4. Pebble memtables in addition to the block cache. Ruled out as a large
+   holder: they are 8 MiB at the defaults (see the budget table).
+
+Not an explanation: the SQLite and Bleve open-handle caps. With 20 accounts
+`max_open_user_dbs` (256) and `max_open_search_indexes` (128) were never
+reached, so the 512 MiB SQLite worst case could not have been in play.
+Repeating the run with the step in section 7.7a will say which candidate held
+the memory.
+
+### Local profile (2026-12-16, development machine)
+
+Setup: one `bongo serve` (server role, loopback only, `telemetry.pprof` and
+Prometheus on) on an Apple silicon Mac, 16 cores, 64 GiB, macOS. The binary
+was built like a release (`CGO_ENABLED=0 go build -trimpath`) from the
+`feat/memory-bounds` working tree. Configuration as `loadgen bench` writes it,
+except `pipeline.workers = 32`: with the default 5 the pipeline drained at the
+same rate, about 25 messages a second, so the setting changed nothing measured.
+200 accounts were created with `loadgen seed`, then `loadgen smtp` offered 100
+messages a second (16 KiB bodies, 64 connections) to all 200 for 14 minutes,
+followed by 4 minutes of drain. The spool already held 4,904 messages at the
+start. 60,870 messages were accepted; 23,129 were deferred with 4xx once the
+spool reached `pipeline.max_incoming` (50,000) at about 10 minutes. Samples
+every 2 minutes; heap profiles (`inuse_space`) at 0, 6, 14 and 18 minutes.
+
+All figures are macOS and MiB. RSS is `ps -o rss`, which on macOS includes
+shared text pages; footprint is the `vmmap -summary` physical footprint.
+Go retained is `go_memstats_sys_bytes` minus `go_memstats_heap_released_bytes`.
+Non-Go anonymous memory is the dirty size of the `Untagged` `vmmap` region
+(where both the Go heap and modernc's `mmap` pages live) minus Go retained.
+File-backed is the resident `mapped file` region (Bleve and bbolt `mmap`).
+
+| Minute | Spool waiting | RSS | Footprint | Go heap in use | Go retained | Non-Go anon | File-backed |
+|---|---|---|---|---|---|---|---|
+| 0 | 4,904 | 212 | 132 | 60 | 96 | 23 | 21 |
+| 2 | 14,761 | 234 | 178 | 75 | 114 | 48 | 21 |
+| 4 | 24,729 | 225 | 179 | 75 | 114 | 39 | 22 |
+| 6 | 35,036 | 237 | 185 | 71 | 122 | 43 | 22 |
+| 8 | 45,548 | 247 | 190 | 95 | 134 | 38 | 22 |
+| 10 | 50,039 | 267 | 199 | 92 | 134 | 50 | 23 |
+| 12 | 50,005 | 261 | 209 | 90 | 143 | 49 | 23 |
+| 14 (load ends) | 49,360 | 277 | 206 | 90 | 131 | 59 | 23 |
+| 16 | 46,268 | 277 | 220 | 96 | 143 | 61 | 24 |
+| 18 | 42,829 | 306 | 225 | 86 | 134 | 75 | 24 |
+
+Search indexer: `bongo_search_index_backlog` was 986 (oldest 50 seconds) at
+minute 0 and 0 in every later sample; `bongo_search_index_catchup_users` and
+`bongo_search_index_catchups_total` stayed 0. `bongo_search_indexes_open`
+stayed at its cap of 128, so indexes were evicted and reopened throughout.
+
+Top of the heap profile at minute 14 (62 MB sampled in use):
+
+| In use | Holder |
+|---|---|
+| 13.2 MB | `enmime.parseTextOnlyBody`, under `FSM.indexChunk` -> `store.MailIndexContent`: messages parsed for the index chunk in progress |
+| 12.5 MB (cumulative) | Bleve scorch `mergerLoop` -> zap `mergeSegmentBases`: a segment merge in progress (vellum builder, registry) |
+| 8 MB | Pebble `internal/manual.New`: the two memtables |
+| 6.5 MB | go-i18n message catalogue, fixed after start |
+| 2 to 6.5 MB | Pebble `cache.newValue`: the block cache (6.5 MB at minute 18) |
+| 0.5 MB | `SpoolStore.scanIncoming`: the 1,024-name dequeue batch |
+
+Compared with minute 0, the profile at minute 14 grew by 25.6 MB, all of it in the
+in-flight index parse and the Bleve merge buffers. Nothing in the heap scales
+with the spool depth.
+
+Conclusion: under a pipeline backlog of 50,000 messages the Go heap
+plateaued: 86 to 96 MiB in use from minute 8 on, and 131 to 143 MiB
+retained from the OS (GC headroom about 1.5x, not 2x). Non-Go anonymous
+memory grew from 23 to 75 MiB and kept growing after the load stopped while
+delivery continued. Its growth follows the per-user SQLite files (201
+databases, 21 MiB at minute 12 and 29 MiB, or 78 MiB with WAL and shared-memory
+files, at minute 18), which is consistent with the page caches filling up to
+each database's size. That attribution was not measured directly, and no
+cache reached its 2 MiB cap, because no database exceeded 0.15 MiB.
+File-backed memory stayed near 24 MiB. No unbounded holder was found.
+
+What this run did not cover: the indexer was never backed up past 986
+commands, because on this machine the pipeline is the bottleneck (a CPU
+profile shows it waiting in `fcntl` and `fsync` syscalls, macOS full-sync
+writes), so the 4,096-command queue, catch-up and a lagging scorch persister
+(candidate 2) were not exercised. The store was small (Pebble 25 MiB, so
+the block cache held 6.5 of its 256 MiB), so neither the block cache nor the
+SQLite caches reached their caps, and the run lasted 18 minutes, not 30.
+The 3.2 GB observation was not reproduced and its cause is not shown by this
+run. Candidate 4 is ruled out by size. Candidate 1 alone would need a live heap far
+above the 90 MiB seen here.
+
 ## Baseline benchmark
 
 `loadgen bench` is the fixed short benchmark that any change can be checked

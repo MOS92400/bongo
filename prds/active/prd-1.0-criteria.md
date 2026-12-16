@@ -374,12 +374,25 @@ runs section 7.4a of `docs/load-testing.md` on the load-test VMs.
       bound set from US-P1 (the 3.2 GB seen once is the case to explain).
 - [ ] The cause of any growth is found with the exposed Go runtime metrics
       and a heap profile, and fixed or recorded.
-- [ ] Bleve and SQLite caches have explicit sizes, documented.
+- [x] Bleve and SQLite caches have explicit sizes, documented.
 
 **Status at v0.19.2:** partly met. The rebuild out-of-memory was found and
 fixed (#298); the soak's RSS growth is not explained (8.2); no memory bound is
 set; only the number of open databases and indexes is capped, not their cache
 sizes.
+
+**Status (2026-12-16, 57.4):** SQLite's page cache is explicit (2048 KiB a
+connection, 512 MiB at 256 open databases, outside the Go heap); Bleve's
+memory is bounded by the 128 open indexes and its mmapped segments are
+file-backed. `docs/performance.md` ("Memory under backlog") has a budget
+table with each component's formula; Pebble's block cache and memtables are
+inside the Go heap in release builds (`CGO_ENABLED=0`), so `GOMEMLIMIT`
+covers them. One local profile (18 minutes, spool backed up to its 50,000
+cap): the Go heap levelled off at 86 to 96 MiB in use, nothing in it scales
+with spool depth, and the non-Go part grew with the SQLite files to 75 MiB.
+Not covered: an indexer backlog (the Mac's fsync made the pipeline the
+bottleneck), large stores, and the 3.2 GB case. The bound is the operator's,
+from the run in `docs/load-testing.md` 7.7a on the Linux load-test machine.
 
 #### US-P6: The hot path logs and writes only what it needs
 **Size:** S.
@@ -821,6 +834,9 @@ Not planned:
   messages it missed; skip messages whose indexed state already matches.
 - (US-P2) The catch-up and the start-up rebuild pass no spam score to the
   index (`spam_score` is mapped but no query uses it yet).
+- (US-P5) Profile memory with the indexer backed up (needs a gated-indexer
+  hook or a Linux machine where the pipeline outpaces the indexer), and on a
+  large store; the 3.2 GB case is still unexplained.
 - (US-P3) The verified-credential cache holds a fixed 65,536 entries (about
   10 MiB), not a configurable or derived bound.
 - (US-P3) loadgen classes a handshake-cap close on implicit TLS as
