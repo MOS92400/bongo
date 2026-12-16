@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"strings"
 	"time"
@@ -209,6 +210,17 @@ type BlobStoreAdapter struct {
 }
 
 // ReadBlob opens a blob by hash and returns an io.ReadCloser.
+//
+// An error opening a blob that exists (a file system error) is marked
+// pipeline.Temporary: the pipeline retries it. A missing blob, an invalid hash
+// and a corrupt compressed blob are permanent.
 func (a *BlobStoreAdapter) ReadBlob(hash string) (io.ReadCloser, error) {
-	return a.Blobs.Get(hash)
+	r, err := a.Blobs.Get(hash)
+	if err != nil && !errors.Is(err, store.ErrNotFound) && !errors.Is(err, store.ErrInvalidHash) {
+		var pathErr *fs.PathError
+		if errors.As(err, &pathErr) {
+			return nil, pipeline.Temporary(err)
+		}
+	}
+	return r, err
 }

@@ -1452,6 +1452,10 @@ func (c *Config) Validate() error {
 		}
 	}
 
+	if err := c.Pipeline.Retry.validate(); err != nil {
+		return err
+	}
+
 	if v := c.Pipeline.QuarantineRetention; v != "" {
 		if _, err := parseRetention(v); err != nil {
 			return fmt.Errorf("pipeline.quarantine_retention: invalid value %q (use whole days like \"30d\" or a duration like \"720h\", must be positive): %w", v, err)
@@ -1530,6 +1534,10 @@ type PipelineConfig struct {
 	ForwardMaxPerHour       int           `hcl:"forward_max_per_hour,optional" mapstructure:"forward_max_per_hour"`
 	ForwardVerifyMaxPerHour int           `hcl:"forward_verify_max_per_hour,optional" mapstructure:"forward_verify_max_per_hour"`
 	Stages                  []StageConfig `hcl:"stage,block" mapstructure:"stage"`
+	// Retry bounds the retry of temporary stage failures (pipeline_retry.go).
+	// Optional; every key defaults. An older binary stops at startup on an
+	// unknown "retry" block inside pipeline: upgrade every node before setting it.
+	Retry *PipelineRetryConfig `hcl:"retry,block" mapstructure:"retry"`
 }
 
 // QueueConfig controls the outbound-delivery queue worker.
@@ -1746,6 +1754,9 @@ func (c *PipelineConfig) Validate() error {
 	}
 	if c.MaxIncoming < 0 {
 		return fmt.Errorf("pipeline.max_incoming must be >= 0, got %d", c.MaxIncoming)
+	}
+	if err := c.Retry.validate(); err != nil {
+		return err
 	}
 	for _, stage := range c.Stages {
 		if !knownStageNames[stage.Name] {

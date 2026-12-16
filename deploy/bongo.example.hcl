@@ -802,6 +802,19 @@ pipeline {
   # large attachments. It stops stages waiting on rspamd or clamd, not CPU-bound
   # work. Changing it needs a restart.
   message_timeout      = "2m"
+  # A stage that fails temporarily (a blob that could not be opened, a delivery
+  # write Raft refused before logging it) is retried with backoff instead of
+  # moving the message to the error spool. A permanent failure, and a retry that
+  # runs out of attempts or age, still moves it to error/. Scanner outages keep
+  # their on_failure policy and are never retried. Optional block, every key
+  # restart-only; an older binary refuses a config with this block, so upgrade
+  # every node first (docs/design/mail.md).
+  # retry {
+  #   max_attempts    = 10      # failed attempts before error/; default 10
+  #   max_age         = "24h"   # from receipt; default 24h; at least initial_backoff
+  #   initial_backoff = "30s"   # doubles each failure; default 30s
+  #   max_backoff     = "30m"   # cap on the wait; default 30m
+  # }
   # Accepted messages that may wait for local delivery (spool incoming/). At
   # this many, SMTP answers MAIL with 451 4.3.2 so senders retry later, until
   # the backlog falls. Default 50000; 0 means no limit. Watch

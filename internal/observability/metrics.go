@@ -49,6 +49,28 @@ var PipelineIncoming = factory.NewGauge(
 	},
 )
 
+// PipelineStageFailures counts envelopes the pipeline gave up on and moved to
+// error/. Labels: stage (a fixed set, "other" for anything else) and reason
+// ("permanent" for a failure no retry can fix, "exhausted" for a temporary
+// failure that used up its attempts or its age).
+var PipelineStageFailures = factory.NewCounterVec(
+	prometheus.CounterOpts{
+		Name: "bongo_pipeline_stage_failures_total",
+		Help: "Envelopes moved to the spool error directory after a stage failure, by stage and reason (permanent, exhausted).",
+	},
+	[]string{"stage", "reason"},
+)
+
+// PipelineStageRetries counts temporary stage failures that were re-queued
+// with backoff, by stage.
+var PipelineStageRetries = factory.NewCounterVec(
+	prometheus.CounterOpts{
+		Name: "bongo_pipeline_stage_retries_total",
+		Help: "Temporary pipeline stage failures re-queued for a later attempt, by stage.",
+	},
+	[]string{"stage"},
+)
+
 // QueueOldestPendingSeconds is the age of the oldest pending message. A rising
 // value indicates the queue is backing up (delivery stalled).
 var QueueOldestPendingSeconds = factory.NewGauge(

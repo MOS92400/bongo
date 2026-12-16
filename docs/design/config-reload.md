@@ -323,6 +323,7 @@ TLS as well as raft transport.
 | `pipeline.error_retention` | `agent.go` `startErrorPurge` -> `pipeline.RunErrorPurge` (`pipeline/errorpurge.go`), retention fixed at start | ctor | RESTART |
 | `pipeline.quarantine_retention` | `agent.go` `startQuarantinePurge` -> `handlers.RunAutoPurge`, retention fixed at start (16.18) | ctor | RESTART |
 | `pipeline.message_timeout` | `agent.go` -> `pipeline.WithMessageTimeout(MessageTimeoutDuration())` | ctor | RESTART |
+| `pipeline.retry.max_attempts`, `.max_age`, `.initial_backoff`, `.max_backoff` | `agent.go` -> `pipeline.WithRetryPolicy(...)` | ctor | RESTART |
 | `pipeline.max_incoming` | `agent.go` `newServerSMTPBackend` -> `pipeline.NewBacklogLimit` -> `Backend.SetBacklogGate` | ctor | RESTART |
 | `pipeline.forward_max_per_hour` | `agent.go` -> `mail.NewRateLimiter` handed to `deliverProc.SetForwardLimiter` | ctor | RESTART |
 | `pipeline.forward_verify_max_per_hour` | `agent.go` -> `mail.NewRateLimiter` handed to the forward verifier (`SetLimiter`) | ctor | RESTART |
