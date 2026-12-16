@@ -64,6 +64,12 @@ const (
 	// bound the WAL while the database is open; this does, at about pages
 	// times the page size, as long as no reader holds an old snapshot.
 	sqliteWALAutocheckpoint = 200
+	// sqliteCacheSizeKiB is the page cache of each connection, in KiB. It is
+	// close to SQLite's default (2000 KiB), made explicit so that the worst
+	// case is a figure in this file: max_open_user_dbs x one connection x
+	// this. The cache lives in the driver's allocator, not the Go heap, so a
+	// heap profile never shows it (docs/performance.md, "Memory budget").
+	sqliteCacheSizeKiB = 2048
 )
 
 // initSQLiteFile gives a database that does not exist yet its page size and
@@ -123,8 +129,8 @@ func openSQLiteDB(path string) (*sql.DB, error) {
 	if err := initSQLiteFile(path); err != nil {
 		return nil, err
 	}
-	dsn := fmt.Sprintf("%s?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=journal_size_limit(%d)&_pragma=synchronous(NORMAL)&_pragma=wal_autocheckpoint(%d)",
-		path, sqliteJournalSizeLimit, sqliteWALAutocheckpoint)
+	dsn := fmt.Sprintf("%s?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=journal_size_limit(%d)&_pragma=synchronous(NORMAL)&_pragma=wal_autocheckpoint(%d)&_pragma=cache_size(-%d)&_pragma=mmap_size(0)",
+		path, sqliteJournalSizeLimit, sqliteWALAutocheckpoint, sqliteCacheSizeKiB)
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("opening sqlite %s: %w", path, err)

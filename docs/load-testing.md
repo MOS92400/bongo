@@ -188,11 +188,14 @@ Notes:
   it in the compose file to the machine's RAM less what the operating system
   and clamd need, or run the binary directly. Raise the open-file limit of the
   server process too (`ulimits` in compose, `LimitNOFILE` in systemd).
-  Each open user database holds about three file descriptors. In the dry run
-  (no memory limit, 20 accounts) the resident size reached 3.2 GB after 22,000
-  messages while the delivery pipeline was backlogged, so a run inside the
-  2 GB limit would be killed by the kernel (OOM) long before a rate limit
-  shows. Raise the limit first.
+  Each open user database holds about three file descriptors. The first dry
+  run (no memory limit, 20 accounts) reached a resident size of 3.2 GB after
+  22,000 messages while the delivery pipeline was backlogged. It predates the
+  indexer fixes (a full queue then blocked Apply) and was never repeated, so it
+  is an unexplained observation, not a measured bound. The candidates are in
+  docs/performance.md ("Memory under backlog"); the figure to set the limit
+  from is the one the "Peak RSS under backlog" step in section 7.7 records.
+  Until that step has run, size the limit from the memory budget table there.
 - Run clamd on the server and check that its socket exists at the configured
   path before the first run. With `on_failure = "quarantine"` a stopped clamd
   quarantines mail rather than delivering it unscanned.
@@ -715,6 +718,49 @@ their ranges.
   --rcpt u000000@bongo.test,u000001@bongo.test --rate 150 \
   --smtp-duration 72h --smtp-summary soak-smtp.json
 ```
+
+### 7.7a Peak RSS under backlog
+
+Memory must stay under a bound while the delivery spool and the search indexer
+are both behind. The bound is set by the operator from the baseline run; it is
+**not yet measured** and nothing in the repository claims a figure.
+
+1. Set `telemetry.pprof = true` and `telemetry.prometheus.enabled = true` for
+   this run only. pprof is served on the loopback control listener, never the
+   public router.
+2. Back the pipeline up. There is no switch that defers mail: with
+   `on_failure = "quarantine"` (the default) or `"accept"` a stopped clamd
+   does not back up the spool. Either point `antivirus.clamav.socket` at a
+   test socket that accepts the connection and then never answers (the scan
+   then holds each worker), or run the ramp stage above the rate the pipeline
+   processes (`bongo_pipeline_incoming` rising). Back the indexer up the same
+   way, by delivering above the index rate (`bongo_search_index_backlog`
+   rising). No gated-indexer hook exists in a `soakhooks` build (it covers only
+   the GC interval, GC minimum age and disk sample interval, `docs/storage.md`);
+   `indexQueueDepth` can be lowered only inside tests, so a hook would have to
+   be added if the rate alone cannot fill the 4,096-command queue.
+3. Hold the backlog for at least 30 minutes. Every minute record:
+   - `ps -o rss= -p <pid>`, and on Linux the anon and file split from
+     `/proc/<pid>/smaps_rollup` (`Rss`, `Pss_Anon`, `Pss_File`). On macOS use
+     `vmmap -summary`; say which OS each figure comes from.
+   - `go_memstats_heap_inuse_bytes`, `go_memstats_sys_bytes`,
+     `process_resident_memory_bytes`, `bongo_search_index_backlog` and
+     `bongo_search_index_catchup_users`.
+   - Every 10 minutes `curl -s http://127.0.0.1:<control>/debug/pprof/heap -o heap-N.pb.gz`,
+     then `go tool pprof -sample_index=inuse_space -base heap-1.pb.gz heap-N.pb.gz`.
+4. Read it as three parts: Go heap (`go_memstats_heap_inuse_bytes`), non-Go
+   anonymous memory (anon RSS minus the memory Go retains,
+   `go_memstats_sys_bytes` minus `go_memstats_heap_released_bytes`: the SQLite
+   page caches) and file-backed memory (mmapped Bleve segments and bbolt files, which
+   the kernel can reclaim). A heap profile alone cannot explain RSS.
+5. Report peak RSS, peak anon RSS and the three parts here:
+
+| Quantity | Value |
+|---|---|
+| Peak RSS under backlog | not yet measured |
+| Peak anon RSS | not yet measured |
+| Peak `go_memstats_heap_inuse_bytes` | not yet measured |
+| Operator's bound (from the US-P1 baseline) | not yet set |
 
 ### 7.8 Failure
 

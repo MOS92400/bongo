@@ -2182,3 +2182,9 @@ Asked about the tag, the operator reversed decision 21: both findings fixed firs
 - Delivery target not set or measured; the bench waits for catch-ups and reports `index_lag_at_end`.
 - PATTERN: [durability] A recovery path that logs and continues must still report failure upward when the failure means the recovery did not happen; otherwise a "clean" marker gets written over missing data.
 - PATTERN: [concurrency] Mark-and-catch-up with a generation counter: clear the mark and bump the generation before reading the source of truth, and drop queued work from older generations.
+
+## 2026-12-16: 57.4 US-P5 memory under backlog (v0.20.0)
+- Explicit SQLite `cache_size(-2048)` and `mmap_size(0)` in the DSN, test reads them back. Budget table with formulas in docs/performance.md; section 7.7a in docs/load-testing.md for the operator's run.
+- Advisor REJECTED the first run-book: it cited a clamd `on_failure = "defer"` that does not exist (the server would not start), a soakhooks gated indexer that does not exist and a `telemetry.metrics` key that does not exist. Fixed. The worker ran no profile; the orchestrator had a separate agent run one locally (18 minutes, spool to its 50,000 cap): Go heap flat at 86 to 96 MiB, non-Go grows with SQLite files, no unbounded holder. Pebble's block cache is inside the Go heap in CGO_ENABLED=0 builds.
+- PATTERN: [docs] Check every config key, value and build hook a run-book step names against the code before accepting it.
+- PATTERN: [performance] On macOS the fsync cost makes the pipeline the bottleneck, so an indexer backlog cannot be reproduced there without a hook.
