@@ -1367,3 +1367,29 @@ a.admin-nav-item.active,
 #app-password-new { word-break: normal; }
 /* A failure message takes its own row in the admin Actions card. */
 .app-passwords-status { flex-basis: 100%; }
+
+/* Generated password panel: deliberately not a .flash, which bongo-pages.js
+   removes after five seconds. The value is selectable with one click. */
+.password-reveal {
+  border: 2px solid var(--success-border-subtle); border-radius: var(--radius-md);
+  background: var(--success-bg-subtle); color: var(--success-text-strong);
+  padding: 1rem 1.25rem; margin-bottom: 1rem;
+}
+.password-reveal p { margin: 0 0 .5rem; }
+.password-reveal-label { font-weight: 600; }
+.password-reveal-row { display: flex; align-items: center; gap: .75rem; flex-wrap: wrap; }
+.password-reveal-value {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 1.5rem; letter-spacing: .05em; padding: .4rem .75rem;
+  border: 1px solid var(--border); border-radius: var(--radius-sm);
+  background: var(--bg-card); color: var(--text-primary, inherit);
+  user-select: all; -webkit-user-select: all;
+}
+.password-reveal .btn-copy {
+  position: static; transform: none; opacity: 1; padding: .4rem .9rem;
+}
+.admin-form-error {
+  border: 1px solid var(--error-border-subtle); border-radius: var(--radius-md);
+  background: var(--error-bg-subtle); color: var(--error-text);
+  padding: .75rem 1rem; margin-bottom: 1rem;
+}

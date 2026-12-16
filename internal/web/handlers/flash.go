@@ -232,6 +232,7 @@ var (
 	flashSecurityFieldsRequired      = flashKey{"security-fields-required"}
 	flashSecurityPasswordsMismatch   = flashKey{"security-passwords-mismatch"}
 	flashSecurityPasswordShort       = flashKey{"security-password-short"}
+	flashSecurityPasswordLong        = flashKey{"security-password-long"}
 	flashSecurityPasswordSame        = flashKey{"security-password-same"}
 	flashSecurityPasswordChanged     = flashKey{"security-password-changed"}
 	flashSecurity2FAAlreadyEnabled   = flashKey{"security-2fa-already-enabled"}
@@ -383,6 +384,7 @@ var flashMessages = map[string]string{
 	flashSecurityFieldsRequired.id:      "flash.securityFieldsRequired",
 	flashSecurityPasswordsMismatch.id:   "flash.securityPasswordsMismatch",
 	flashSecurityPasswordShort.id:       "flash.securityPasswordShort",
+	flashSecurityPasswordLong.id:        "flash.securityPasswordLong",
 	flashSecurityPasswordSame.id:        "flash.securityPasswordSame",
 	flashSecurityPasswordChanged.id:     "flash.securityPasswordChanged",
 	flashSecurity2FAAlreadyEnabled.id:   "flash.security2faAlreadyEnabled",

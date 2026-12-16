@@ -39,7 +39,7 @@ func TestMixedCaseAccountResolvesAsLocalRecipient(t *testing.T) {
 // previously used a private copy of CreateUser.
 func TestAdminCreateUserStoresLowerCaseEmail(t *testing.T) {
 	h, _, md := newAdminDeleteTestHandler(t)
-	form := url.Values{"email": {"Dave@Example.COM"}, "password": {"pass12345"}, "display_name": {"Dave"}}
+	form := url.Values{"email": {"Dave@Example.COM"}, "password": {"pass12345"}, "password_confirm": {"pass12345"}, "display_name": {"Dave"}}
 	r := httptest.NewRequest(http.MethodPost, "/admin/users", strings.NewReader(form.Encode()))
 	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	ctx := middleware.WithUserContext(context.Background(), "admin-id", "admin@example.com")
@@ -92,7 +92,7 @@ func TestAdminCreateUserReplacesUnverifiedClaimOnly(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			form := url.Values{"email": {"new@future.example"}, "password": {"pass12345"}, "display_name": {"New"}}
+			form := url.Values{"email": {"new@future.example"}, "password": {"pass12345"}, "password_confirm": {"pass12345"}, "display_name": {"New"}}
 			r := httptest.NewRequest(http.MethodPost, "/admin/users", strings.NewReader(form.Encode()))
 			r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 			ctx := middleware.WithUserContext(context.Background(), "admin-id", "admin@example.com")

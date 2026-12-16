@@ -2161,3 +2161,9 @@ Asked about the tag, the operator reversed decision 21: both findings fixed firs
 ## 2026-11-29 — 52.2 LDAP admin-group sync
 - The login-time admin flag sync read and PUT the whole profile; now a conditional composite command `/__profile_admin__/{user}` decided inside the FSM (absent profile or equal flag: no write). Race tests (concurrent write not reverted, deleted profile not resurrected) proven failing on the old code by overlay.
 - PATTERN: [security] Any write from a login path that touches a shared record must be a conditional command decided in the FSM, never a read-then-PUT of the whole record.
+
+## 2026-12-16: 57.1 US-A1 admin passwords (v0.20.0)
+- Cause of the operator's lockout: the create form's password field could be autofilled by the browser (no autocomplete=new-password, no confirmation); the reset password lived in a `.flash` removed after 5 s. Both fixed; over-72-byte passwords now refused with a message, not a 500.
+- Advisor review MINOR: refused form lost the admin box, generate and set were in separate cards, no copy feedback, weak old-password web assertion, JSON API 500. All fixed by the orchestrator before commit.
+- PATTERN: [ui] Anything an admin must copy goes in a dedicated non-flash panel: `.flash` is auto-removed by bongo-pages.js.
+- PATTERN: [testing] Assert a failed login by what a signed-in page does next, not by the shape of the login response.

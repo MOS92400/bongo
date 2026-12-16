@@ -182,8 +182,9 @@ func TestCreateUser_MaxUsersEnforced(t *testing.T) {
 	}
 
 	body := url.Values{
-		"email":    {"carol@example.com"},
-		"password": {"secret"},
+		"email":            {"carol@example.com"},
+		"password":         {"secret-pw-1"},
+		"password_confirm": {"secret-pw-1"},
 	}
 	r := httptest.NewRequest(http.MethodPost, "/admin/users",
 		strings.NewReader(body.Encode()))
@@ -224,8 +225,9 @@ func TestCreateUser_UnderMaxUsers(t *testing.T) {
 	}
 
 	body := url.Values{
-		"email":    {"bob@example.com"},
-		"password": {"secret"},
+		"email":            {"bob@example.com"},
+		"password":         {"secret-pw-1"},
+		"password_confirm": {"secret-pw-1"},
 	}
 	r := httptest.NewRequest(http.MethodPost, "/admin/users",
 		strings.NewReader(body.Encode()))
@@ -265,8 +267,9 @@ func TestCreateUser_NoQuotaSet(t *testing.T) {
 	}
 
 	body := url.Values{
-		"email":    {"new@example.com"},
-		"password": {"secret"},
+		"email":            {"new@example.com"},
+		"password":         {"secret-pw-1"},
+		"password_confirm": {"secret-pw-1"},
 	}
 	r := httptest.NewRequest(http.MethodPost, "/admin/users",
 		strings.NewReader(body.Encode()))

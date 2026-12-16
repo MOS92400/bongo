@@ -712,6 +712,7 @@
   "common.close": "Fechar",
   "common.confirm": "Confirmar",
   "common.copy": "Copiar",
+  "common.copied": "Copiado",
   "common.create": "Criar",
   "common.delete": "Excluir",
   "common.disable": "Desativar",
@@ -1998,5 +1999,14 @@
   "admin.disk.spool": "Spool",
   "admin.disk.sampledAgo": "Medido há %d minutos",
   "admin.disk.sampledRecently": "Medido há menos de dois minutos",
-  "admin.disk.notYetMeasured": "Ainda não medido"
+  "admin.disk.notYetMeasured": "Ainda não medido",
+  "admin.errPasswordMismatch": "As duas senhas não coincidem.",
+  "admin.errPasswordShort": "A senha deve ter pelo menos 8 caracteres.",
+  "admin.errPasswordLong": "A senha deve ter no máximo 72 bytes (menos caracteres se usar acentos ou símbolos).",
+  "admin.passwordHint": "Pelo menos 8 caracteres, no máximo 72 bytes.",
+  "admin.generatePassword": "Gerar senha",
+  "admin.setPasswordHeading": "Ou definir uma senha",
+  "admin.setPassword": "Definir senha",
+  "admin.passwordSetNotice": "Senha definida. As sessões deste usuário foram encerradas.",
+  "flash.securityPasswordLong": "A senha deve ter no máximo 72 bytes"
 }

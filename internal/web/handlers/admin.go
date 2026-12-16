@@ -336,6 +336,12 @@ func (h *AdminHandler) ListUsers(w http.ResponseWriter, r *http.Request) {
 func (h *AdminHandler) NewUserForm(w http.ResponseWriter, r *http.Request) {
 	_, email := middleware.UserFromContext(r.Context())
 	scope := middleware.AdminScopeFromContext(r.Context())
+	domains := h.scopedUserFormDomains(scope)
+	templ.Handler(templates.AdminUserFormWith(nil, domains, true, email, "", templates.AdminUserFormOpts{DirectoryAvailable: h.directoryAvailable()})).ServeHTTP(w, r)
+}
+
+// scopedUserFormDomains lists the domains the create form offers this admin.
+func (h *AdminHandler) scopedUserFormDomains(scope middleware.AdminScope) []templates.DomainInfo {
 	domains := h.userFormDomains()
 	if !scope.Global {
 		filtered := domains[:0]
@@ -346,7 +352,29 @@ func (h *AdminHandler) NewUserForm(w http.ResponseWriter, r *http.Request) {
 		}
 		domains = filtered
 	}
-	templ.Handler(templates.AdminUserFormWith(nil, domains, true, email, "", templates.AdminUserFormOpts{DirectoryAvailable: h.directoryAvailable()})).ServeHTTP(w, r)
+	return domains
+}
+
+// adminPasswordErrKey maps a password refusal to its message key.
+func adminPasswordErrKey(err error) string {
+	switch auth.PasswordErrorCode(err) {
+	case auth.PasswordMismatch:
+		return "admin.errPasswordMismatch"
+	case auth.PasswordTooLong:
+		return "admin.errPasswordLong"
+	default:
+		return "admin.errPasswordShort"
+	}
+}
+
+// renderCreateFormError re-renders the create form with a translated refusal
+// and the fields the admin typed, never the password.
+func (h *AdminHandler) renderCreateFormError(w http.ResponseWriter, r *http.Request, scope middleware.AdminScope, perr error, opts templates.AdminUserFormOpts) {
+	_, email := middleware.UserFromContext(r.Context())
+	opts.DirectoryAvailable = h.directoryAvailable()
+	opts.Error = i18n.T(middleware.LocaleFromContext(r.Context()), adminPasswordErrKey(perr))
+	w.Header().Set("Cache-Control", "no-store")
+	templ.Handler(templates.AdminUserFormWith(nil, h.scopedUserFormDomains(scope), true, email, "", opts), templ.WithStatus(http.StatusUnprocessableEntity)).ServeHTTP(w, r)
 }
 
 // CreateUser creates a new user.
@@ -375,6 +403,7 @@ func (h *AdminHandler) CreateUser(w http.ResponseWriter, r *http.Request) {
 
 	displayName := r.FormValue("display_name")
 	password := r.FormValue("password")
+	passwordConfirm := r.FormValue("password_confirm")
 	fromDirectory := r.FormValue("auth_source") == auth.AuthSourceLDAP
 	if fromDirectory && !h.directoryAvailable() {
 		http.Error(w, i18n.T(middleware.LocaleFromContext(r.Context()), "admin.errNoDirectory"), http.StatusBadRequest)
@@ -387,9 +416,20 @@ func (h *AdminHandler) CreateUser(w http.ResponseWriter, r *http.Request) {
 
 	resource := isResourceForm(r)
 	shared := isSharedForm(r)
-	if password == "" && !resource && !shared && !fromDirectory {
-		http.Error(w, "password is required", http.StatusBadRequest)
-		return
+	// A local account needs a password the admin typed twice. Resource,
+	// shared and directory accounts have none, so they are never validated.
+	if !resource && !shared && !fromDirectory {
+		if perr := auth.ValidateNewPassword(password, passwordConfirm); perr != nil {
+			h.renderCreateFormError(w, r, scope, perr, templates.AdminUserFormOpts{
+				DisplayName: displayName,
+				Username:    strings.TrimSpace(r.FormValue("username")),
+				Domain:      strings.ToLower(strings.TrimSpace(r.FormValue("domain"))),
+				Email:       strings.TrimSpace(r.FormValue("email")),
+				QuotaBytes:  quotaStr,
+				IsAdmin:     isAdmin,
+			})
+			return
+		}
 	}
 
 	// Max-users quota enforcement: reject before creating if the domain is at
@@ -482,6 +522,12 @@ func (h *AdminHandler) ShowUser(w http.ResponseWriter, r *http.Request) {
 // renderUserForm renders the edit form. tempPassword is non-empty only for the
 // response to a password reset.
 func (h *AdminHandler) renderUserForm(w http.ResponseWriter, r *http.Request, email, userID string, profile *bongov1.UserProfile, flash, tempPassword string) {
+	h.renderUserFormStatus(w, r, email, userID, profile, flash, tempPassword, "", http.StatusOK)
+}
+
+// renderUserFormStatus is renderUserForm with a form error and a status, for a
+// refused password.
+func (h *AdminHandler) renderUserFormStatus(w http.ResponseWriter, r *http.Request, email, userID string, profile *bongov1.UserProfile, flash, tempPassword, formErr string, status int) {
 	info := &templates.AdminUserInfo{
 		UserID:       userID,
 		Email:        profile.Email,
@@ -491,6 +537,7 @@ func (h *AdminHandler) renderUserForm(w http.ResponseWriter, r *http.Request, em
 		QuotaBytes:   profile.QuotaBytes,
 		PrimaryEmail: strings.ToLower(strings.TrimSpace(profile.Email)),
 		TempPassword: tempPassword,
+		Error:        formErr,
 		Kind:         profile.Kind,
 		ResourceType: profile.ResourceType,
 		Capacity:     profile.Capacity,
@@ -533,7 +580,7 @@ func (h *AdminHandler) renderUserForm(w http.ResponseWriter, r *http.Request, em
 	}
 	h.fillExports(r, info)
 
-	templ.Handler(templates.AdminUserForm(info, nil, false, email, flash)).ServeHTTP(w, r)
+	templ.Handler(templates.AdminUserForm(info, nil, false, email, flash), templ.WithStatus(status)).ServeHTTP(w, r)
 }
 
 // UpdateUser updates a user's profile.
@@ -670,10 +717,13 @@ func (h *AdminHandler) ToggleDisabled(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, withFlash(fmt.Sprintf("/admin/users/%s", userID), toggled), http.StatusSeeOther) // #nosec G710 -- fixed same-origin admin path
 }
 
-// ResetPassword generates a temporary password for a user.
+// ResetPassword sets a new password for a user: the one the admin typed
+// (mode=set, with confirmation) or a generated one (any other mode, the
+// default). Both end the user's sessions and clear client certificates.
 func (h *AdminHandler) ResetPassword(w http.ResponseWriter, r *http.Request) {
 	userID := chi.URLParam(r, "userID")
 	scope := middleware.AdminScopeFromContext(r.Context())
+	locale := middleware.LocaleFromContext(r.Context())
 
 	// Fail fast for a missing or out-of-scope user before spending bcrypt time.
 	first, ok := h.requireUserAccess(w, scope, userID)
@@ -682,30 +732,78 @@ func (h *AdminHandler) ResetPassword(w http.ResponseWriter, r *http.Request) {
 	}
 	// A resource's or shared inbox's password is random and nobody may know it.
 	if first.Kind != "" {
-		http.Error(w, i18n.T(middleware.LocaleFromContext(r.Context()), "admin.errNoPassword"), http.StatusBadRequest)
+		http.Error(w, i18n.T(locale, "admin.errNoPassword"), http.StatusBadRequest)
 		return
 	}
 	// A directory account's password lives in the directory.
 	if first.AuthSource == auth.AuthSourceLDAP {
-		http.Error(w, i18n.T(middleware.LocaleFromContext(r.Context()), "admin.errDirectoryPassword"), http.StatusBadRequest)
+		http.Error(w, i18n.T(locale, "admin.errDirectoryPassword"), http.StatusBadRequest)
 		return
 	}
-	// Generate the password and hash it with no lock held: bcrypt is slow and
-	// must not stall this user's login and logout.
-	buf := make([]byte, 8)
-	if _, err := rand.Read(buf); err != nil {
-		h.logger.Error("admin: password reset: random source failed", "user_id", userID, "error", err)
-		http.Error(w, "failed to generate password", http.StatusInternalServerError)
-		return
-	}
-	tempPassword := hex.EncodeToString(buf)
 
-	hash, err := bcrypt.GenerateFromPassword([]byte(tempPassword), auth.PasswordHashCost)
+	// The response carries a password or a refused one's form: never cacheable.
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Pragma", "no-cache")
+	_, email := middleware.UserFromContext(r.Context())
+
+	typed := r.FormValue("mode") == "set"
+	mode := "generate"
+	var password string
+	if typed {
+		mode = "set"
+		password = r.FormValue("new_password")
+		if perr := auth.ValidateNewPassword(password, r.FormValue("confirm_password")); perr != nil {
+			h.renderUserFormStatus(w, r, email, userID, first, "", "", i18n.T(locale, adminPasswordErrKey(perr)), http.StatusUnprocessableEntity)
+			return
+		}
+	} else {
+		buf := make([]byte, 8)
+		if _, err := rand.Read(buf); err != nil {
+			h.logger.Error("admin: password reset: random source failed", "user_id", userID, "error", err)
+			http.Error(w, "failed to generate password", http.StatusInternalServerError)
+			return
+		}
+		password = hex.EncodeToString(buf)
+	}
+
+	// Hash with no lock held: bcrypt is slow and must not stall this user's
+	// login and logout. The error is not wrapped with the input.
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), auth.PasswordHashCost)
 	if err != nil {
 		http.Error(w, "failed to hash password", http.StatusInternalServerError)
 		return
 	}
 
+	profile, certsCleared, ok := h.storeResetPassword(w, r, scope, userID, hash)
+	if !ok {
+		return
+	}
+
+	h.logger.Info("admin: password reset", "user_id", userID, "email", profile.Email, "mode", mode, "client_certificates_cleared", certsCleared)
+
+	// Render the result in this response instead of redirecting: a URL ends
+	// up in access logs, browser history and Referer headers. A generated
+	// password is not stored anywhere recoverable; a typed one is not echoed.
+	notice := ""
+	if typed {
+		notice = i18n.T(locale, "admin.passwordSetNotice")
+	}
+	if certsCleared {
+		if notice != "" {
+			notice += " "
+		}
+		notice += i18n.T(locale, "admin.clientCertsCleared")
+	}
+	if typed {
+		password = ""
+	}
+	h.renderUserForm(w, r, email, userID, profile, notice, password)
+}
+
+// storeResetPassword writes a new password hash for both reset modes, so
+// neither can skip the session bump or the certificate removal. It writes the
+// refusal itself and reports ok=false on any failure.
+func (h *AdminHandler) storeResetPassword(w http.ResponseWriter, r *http.Request, scope middleware.AdminScope, userID string, hash []byte) (*bongov1.UserProfile, bool, bool) {
 	// Same per-user lock as login and logout, held only around the profile
 	// read-modify-write. The profile is re-read (and scope re-checked) inside
 	// the lock so a concurrent TotpLastStep or SessionGeneration update made
@@ -714,12 +812,12 @@ func (h *AdminHandler) ResetPassword(w http.ResponseWriter, r *http.Request) {
 	profile, ok := h.requireUserAccess(w, scope, userID)
 	if !ok {
 		unlock()
-		return
+		return nil, false, false
 	}
 	if profile.Kind != "" || profile.AuthSource == auth.AuthSourceLDAP {
 		unlock()
 		http.Error(w, i18n.T(middleware.LocaleFromContext(r.Context()), "admin.errNoPassword"), http.StatusBadRequest)
-		return
+		return nil, false, false
 	}
 	profile.PasswordHash = hash
 	// Explicit bump so web sessions end even if the epoch derivation stops
@@ -731,26 +829,13 @@ func (h *AdminHandler) ResetPassword(w http.ResponseWriter, r *http.Request) {
 	// registered would otherwise keep signing in.
 	certsCleared := len(profile.ClientCertificates) > 0
 	profile.ClientCertificates = nil
-	err = h.saveProfile(userID, profile)
+	err := h.saveProfile(userID, profile)
 	unlock()
 	if err != nil {
 		http.Error(w, "failed to update password", http.StatusInternalServerError)
-		return
+		return nil, false, false
 	}
-
-	h.logger.Info("admin: password reset", "user_id", userID, "email", profile.Email, "client_certificates_cleared", certsCleared)
-
-	// Render the password in this response instead of redirecting: a URL ends
-	// up in access logs, browser history and Referer headers. The response is
-	// not cacheable and the password is not stored anywhere recoverable.
-	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Pragma", "no-cache")
-	_, email := middleware.UserFromContext(r.Context())
-	notice := ""
-	if certsCleared {
-		notice = i18n.T(middleware.LocaleFromContext(r.Context()), "admin.clientCertsCleared")
-	}
-	h.renderUserForm(w, r, email, userID, profile, notice, tempPassword)
+	return profile, certsCleared, true
 }
 
 // DirectoryInfo is what the admin pages need to know about the LDAP

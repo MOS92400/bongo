@@ -101,8 +101,26 @@ document.addEventListener('click', function(e) {
   var copyBtn = e.target.closest('[data-copy-previous]');
   if (copyBtn) {
     var previous = copyBtn.previousElementSibling;
-    if (previous && navigator.clipboard) {
-      navigator.clipboard.writeText(previous.textContent.trim()).catch(function() {});
+    if (!previous) return;
+    // Without the clipboard API (plain HTTP) select the text, so the user
+    // can copy it with the keyboard.
+    var selectPrevious = function() {
+      var range = document.createRange();
+      range.selectNodeContents(previous);
+      var sel = window.getSelection();
+      sel.removeAllRanges();
+      sel.addRange(range);
+    };
+    var done = copyBtn.getAttribute('data-copied-label');
+    var label = copyBtn.textContent;
+    if (navigator.clipboard) {
+      navigator.clipboard.writeText(previous.textContent.trim()).then(function() {
+        if (!done) return;
+        copyBtn.textContent = done;
+        setTimeout(function() { copyBtn.textContent = label; }, 2000);
+      }, selectPrevious);
+    } else {
+      selectPrevious();
     }
     return;
   }

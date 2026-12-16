@@ -70,6 +70,7 @@ therefore start with measurement (US-S1, US-P1) and set targets from it.
 | S | Storage efficiency | US-S1 to US-S6 | v0.19 |
 | P | Performance | US-P1 to US-P6 | v0.19 and v0.20 |
 | R | Reliability on one node | US-R1 to US-R4 | v0.20 |
+| A | Account administration | US-A1 | v0.20 |
 | C | Compatibility and stability promises | US-C1 to US-C3 | v0.21 (1.0 release candidate) |
 | Q | Release quality | US-Q1 to US-Q4 | v0.21 then 1.0.0 |
 
@@ -448,6 +449,51 @@ spam from a mail client, so most reports are lost.
 - [ ] Tests for each path (move, copy and expunge, flags, rate limit,
       double report, shared folder, the message toolbar button), and
       `docs/` says how to report spam from a mail client and the web.
+
+### Phase A: Account administration
+
+#### US-A1: An admin can set a user's password and keep the one generated
+**Size:** S. **Source:** operator, 2026-12-16 (locked out of an account
+whose password, set at creation, was not accepted).
+
+Three defects together can lock a user out. The admin's new-user password
+field (`admin.templ`) has no `autocomplete="new-password"` and sits under the
+email field, so a browser or password manager can fill in a saved password
+(often the admin's own) in place of the one intended; it has no confirmation
+field and a minimum of 4 characters. A password reset only generates a random
+password, and shows it in a `.flash` box that `bongo-pages.js` removes after
+5 seconds; it is never stored, so an admin who misses it has lost it. A
+password over 72 bytes makes bcrypt fail with a bare 500, on the admin form
+and on the user's own password change.
+
+**Acceptance Criteria:**
+- [x] The new-user form's password field has `autocomplete="new-password"`
+      and a confirmation field. The server refuses a mismatch, fewer than 8
+      characters, or more than 72 bytes, with a translated message and the
+      form kept, never a bare 500. One validation function serves the admin
+      forms and the user's own password change.
+- [x] Reset offers a choice: generate a password, or set one the admin types
+      (with confirmation, same rules). Both bump the session generation and
+      clear client certificates exactly as reset does today. A typed password
+      is never logged, echoed back or stored outside the hash.
+- [x] A generated password is shown in a panel that is not a flash and does
+      not dismiss itself, with a copy button (works without JavaScript by
+      selecting the text), until the admin leaves the page. The response stays
+      `no-store`.
+- [x] Resource and shared-inbox accounts still have no password; directory
+      accounts still refuse a reset. Domain admins can set passwords only in
+      their domains.
+- [x] Tests: mismatch, short and over-long refusals on create and reset;
+      a typed reset logs in over the web and IMAP with exactly that password;
+      the generated panel carries no flash class; the password never appears
+      in logs. New messages exist in every locale.
+
+**Status (2026-12-16):** met. `auth.ValidateNewPassword` (mismatch, under 8
+characters, over 72 bytes) serves admin create, admin set-password and the
+user's own change; the JSON user API refuses over 72 bytes with a 400. Reset
+generates or sets a typed password through one write helper. The generated
+password is in a `.password-reveal` panel with a copy button that confirms
+the copy, or selects the text where the clipboard API is missing.
 
 ### Phase C: Compatibility and stability promises
 

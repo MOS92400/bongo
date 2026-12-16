@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -78,3 +79,19 @@ var errProvision = &provisionError{}
 type provisionError struct{}
 
 func (*provisionError) Error() string { return "provisioning failed" }
+
+// TestUserCreateRefusesOverlongPassword pins a 400, not bcrypt's 500, for a
+// password bcrypt cannot hash.
+func TestUserCreateRefusesOverlongPassword(t *testing.T) {
+	h := NewUserHandler(nopApplier{}, nil)
+	body, err := json.Marshal(map[string]string{"email": "long@example.com", "password": strings.Repeat("a", 73)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/internal/user/create", bytes.NewReader(body))
+	rec := httptest.NewRecorder()
+	h.Create(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400", rec.Code)
+	}
+}

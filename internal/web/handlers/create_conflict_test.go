@@ -24,7 +24,7 @@ func seedLegacyUser(t *testing.T, md *store.MetadataManager) {
 func TestAdminCreateUserDuplicateIsConflict(t *testing.T) {
 	h, _, md := newAdminDeleteTestHandler(t)
 	seedLegacyUser(t, md)
-	form := url.Values{"email": {"eve@example.com"}, "password": {"pass12345"}, "display_name": {"Eve"}}
+	form := url.Values{"email": {"eve@example.com"}, "password": {"pass12345"}, "password_confirm": {"pass12345"}, "display_name": {"Eve"}}
 	r := httptest.NewRequest(http.MethodPost, "/admin/users", strings.NewReader(form.Encode()))
 	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	ctx := middleware.WithUserContext(context.Background(), "admin-id", "admin@example.com")
