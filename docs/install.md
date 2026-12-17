@@ -116,6 +116,9 @@ sudo cp bongo.example.hcl /etc/bongo/bongo.hcl
 sudo mkdir -p /var/lib/bongo /var/log/bongo
 ```
 
+Every key, its default and its reload class are listed in
+[`configuration.md`](configuration.md).
+
 The server discovers its config file in this order:
 `--config` flag > `BONGO_CONFIG` env var > `./bongo.hcl` > `/etc/bongo/bongo.hcl`.
 Putting it at `/etc/bongo/bongo.hcl` means you can just run `bongo serve`.

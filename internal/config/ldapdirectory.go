@@ -26,6 +26,8 @@ const (
 // LDAPDirectoryConfig is the ldap_directory block. A nil block, or enabled
 // false, means no LDAP listener.
 type LDAPDirectoryConfig struct {
+	// Enabled starts the LDAP directory listener. Only valid with role "server" or
+	// "dev".
 	Enabled bool `hcl:"enabled,optional" mapstructure:"enabled"`
 	// Port is the implicit-TLS (LDAPS) port. 0, the default, means 636 (10636
 	// on a dev node); -1 turns the LDAPS listener off. (0 cannot mean off: an
@@ -49,7 +51,9 @@ type LDAPDirectoryConfig struct {
 	// IdleTimeout and RequestTimeout are Go durations ("5m", "10s"). The idle
 	// timeout applies to bound sessions; an unbound one waits at most the
 	// request timeout, which also bounds listing a domain.
-	IdleTimeout    string `hcl:"idle_timeout,optional" mapstructure:"idle_timeout"`
+	IdleTimeout string `hcl:"idle_timeout,optional" mapstructure:"idle_timeout"`
+	// RequestTimeout bounds one request of an unbound session and each listing, as
+	// a Go duration. Empty means 10s.
 	RequestTimeout string `hcl:"request_timeout,optional" mapstructure:"request_timeout"`
 }
 

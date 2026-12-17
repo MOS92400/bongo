@@ -1,4 +1,4 @@
-.PHONY: all build dist loadtest-bundle storage-report bench bench-compare soak generate test test-race test-integration test-all fmt fmt-check lint check-image-pins sec clean run dev ui-test ui-test-headed ui-test-setup ui-shots validate seed
+.PHONY: all build dist loadtest-bundle storage-report bench bench-compare soak generate test test-race test-integration test-all fmt fmt-check lint check-image-pins sec clean run dev ui-test ui-test-headed ui-test-setup ui-shots validate seed config-doc
 
 BINARY     := bongo
 IMPORT_BIN := bongo-import
@@ -135,6 +135,10 @@ lint:
 
 check-image-pins:
 	go run ./scripts/checkimagepins deploy/docker-compose.yml
+
+# Regenerate docs/configuration.md from the Config structs (internal/config/reference_test.go).
+config-doc:
+	go test ./internal/config -run TestConfigReference -update-config-doc
 
 sec:
 	GOCACHE=$(SEC_GOCACHE) govulncheck ./...

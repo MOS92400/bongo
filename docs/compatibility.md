@@ -20,7 +20,9 @@ A key that is to be retired is deprecated first: the server logs a WARN when it
 is set, for at least one minor release, and keeps honouring it. New keys have a
 default that keeps existing behaviour. See [`install.md`](install.md) for how
 the file is found and [`config-reload.md`](config-reload.md) for which keys
-reload without a restart.
+reload without a restart. [`configuration.md`](configuration.md) lists every key
+with its default and reload class; keys it marks experimental belong to the
+incomplete edge and agent roles and are outside this promise.
 
 ### Data directory
 
