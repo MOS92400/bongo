@@ -22,6 +22,14 @@ The binaries are not code-signed or notarized. Check the download against the
 
 ### Linux
 
+With [Homebrew](https://brew.sh):
+
+```bash
+brew install bongo-project/tap/bongo-import
+```
+
+Or from the zip:
+
 ```bash
 sha256sum -c --ignore-missing SHA256SUMS
 unzip bongo-import_<version>_linux_amd64.zip
@@ -30,6 +38,15 @@ bongo-import --help
 ```
 
 ### macOS
+
+With [Homebrew](https://brew.sh):
+
+```bash
+brew install bongo-project/tap/bongo-import
+```
+
+Homebrew downloads with `curl`, so macOS does not quarantine the binary and the
+`xattr` step below is not needed. Or from the zip:
 
 ```bash
 shasum -a 256 -c --ignore-missing SHA256SUMS

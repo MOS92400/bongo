@@ -2225,3 +2225,7 @@ Asked about the tag, the operator reversed decision 21: both findings fixed firs
 
 - package-release.sh builds bongo-import zips for linux, darwin, windows on amd64/arm64 (IMPORT_PLATFORMS, DIST_DIR); server zips unchanged; all in SHA256SUMS; importing.md install section per OS; TestPackageReleaseImportZips. Review MINOR: macOS xattr order and Windows Unblock-File fixed before commit. TestBulkLoadRate failed once at load average 27, passes alone
 - PATTERN: [testing] Throughput floors in unit tests trip when the machine is loaded; rerun alone before treating it as a regression
+
+## 2026-12-17 — 58.6 US-C4: Homebrew formula for bongo-import — DONE
+
+- scripts/homebrew generator writes Formula/bongo-import.rb from a release SHA256SUMS (macOS and Linux, arm and intel), refuses a missing zip; tap README template; Release Checklist step 4 (tap update, operator go); Homebrew lines in importing.md. Licence AGPL-3.0-only confirmed by operator. Tap push happens at the v0.21.0 release. Review MINOR
