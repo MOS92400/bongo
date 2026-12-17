@@ -167,6 +167,8 @@ func runServe(cmd *cobra.Command, args []string) error {
 		)
 	}
 
+	logDeprecatedKeys(logger, fileKeys)
+
 	a, err := newServeAgent(cfg, fileKeys, logger, logSink, logLevelVar, logFilter)
 	if err != nil {
 		return err
@@ -287,14 +289,16 @@ func loadServeConfigKeys(v *viper.Viper) (*config.Config, string, config.FileSta
 	if err != nil {
 		return nil, "", config.FileStamp{}, nil, fmt.Errorf("loading config: %w", err)
 	}
+	// An invalid file still returns its path, so `bongo config check` can say
+	// which file it refused.
 	if err := cfg.Validate(); err != nil {
-		return nil, "", config.FileStamp{}, nil, fmt.Errorf("invalid config: %w", err)
+		return nil, configFile, config.FileStamp{}, nil, fmt.Errorf("invalid config: %w", err)
 	}
 	// The fetch keys must not travel with the data they protect: refuse a
 	// config file inside the data directory that holds any of them. The check
 	// reads the file's own block, so the environment cannot excuse a key in it.
 	if err := cfg.ValidateFetchKeyPlacement(configFile); err != nil {
-		return nil, "", config.FileStamp{}, nil, fmt.Errorf("invalid config: %w", err)
+		return nil, configFile, config.FileStamp{}, nil, fmt.Errorf("invalid config: %w", err)
 	}
 	return cfg, configFile, stamp, fileKeys, nil
 }

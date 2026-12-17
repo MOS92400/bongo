@@ -13,7 +13,9 @@ The reload class is `hot` (applied by a reload), `restart` (read once at
 startup) or `noop` (read by nothing today). A key marked `secret` is never
 logged and its default is never shown. A key marked experimental belongs to the
 incomplete edge and agent roles ([`design/roles.md`](design/roles.md)) and is
-outside the 1.x promise in [`compatibility.md`](compatibility.md).
+outside the 1.x promise in [`compatibility.md`](compatibility.md). A deprecated key
+says since which version and what replaces it; run `bongo config check` to find
+deprecated keys in your file.
 
 ## server
 

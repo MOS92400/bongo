@@ -17,7 +17,10 @@ an operator or a client to act waits for 2.0.
 The keys in the HCL configuration file (`internal/config/config.go`, annotated
 in [`deploy/bongo.example.hcl`](../deploy/bongo.example.hcl)) are never removed and never change meaning within 1.x.
 A key that is to be retired is deprecated first: the server logs a WARN when it
-is set, for at least one minor release, and keeps honouring it. New keys have a
+is set, for at least one minor release, and keeps honouring it. A deprecated key
+is removed no earlier than 2.0. Run `bongo config check -c /etc/bongo/bongo.hcl`
+before an upgrade to list the deprecated keys your file sets, with their
+replacements; it also validates the file. New keys have a
 default that keeps existing behaviour. See [`install.md`](install.md) for how
 the file is found and [`config-reload.md`](config-reload.md) for which keys
 reload without a restart. [`configuration.md`](configuration.md) lists every key

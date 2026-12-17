@@ -481,6 +481,11 @@ func buildLeafInfos(t *testing.T) []leafInfo {
 			t.Errorf("experimentalKeys has stale entry %q", k)
 		}
 	}
+	for _, d := range deprecatedKeys {
+		if _, ok := keyClasses[d.Key]; !ok && !isBlockPath(keyClasses, d.Key) {
+			t.Errorf("deprecatedKeys has stale entry %q", d.Key)
+		}
+	}
 	return infos
 }
 
@@ -499,7 +504,9 @@ func renderReference(infos []leafInfo) []byte {
 	b.WriteString("startup) or `noop` (read by nothing today). A key marked `secret` is never\n")
 	b.WriteString("logged and its default is never shown. A key marked experimental belongs to the\n")
 	b.WriteString("incomplete edge and agent roles ([`design/roles.md`](design/roles.md)) and is\n")
-	b.WriteString("outside the 1.x promise in [`compatibility.md`](compatibility.md).\n")
+	b.WriteString("outside the 1.x promise in [`compatibility.md`](compatibility.md). A deprecated key\n")
+	b.WriteString("says since which version and what replaces it; run `bongo config check` to find\n")
+	b.WriteString("deprecated keys in your file.\n")
 
 	section := ""
 	for _, in := range infos {
@@ -512,9 +519,25 @@ func renderReference(infos []leafInfo) []byte {
 		if slices.Contains(experimentalKeys, in.Path) {
 			status = "experimental"
 		}
+		for _, d := range deprecatedKeys {
+			if in.Path == d.Key || strings.HasPrefix(in.Path, d.Key+".") {
+				status += "; deprecated since " + d.Since + ", " + d.Advice() + "; removed no earlier than 2.0"
+			}
+		}
 		fmt.Fprintf(&b, "| `%s` | %s | %s | %s | %s | %s |\n", in.Path, in.Type, cell(in.Default), in.Class, status, cell(in.Doc))
 	}
 	return b.Bytes()
+}
+
+// isBlockPath reports whether path is a prefix of a known leaf, so a
+// deprecated labelled block can be named by its block path.
+func isBlockPath[V any](leaves map[string]V, path string) bool {
+	for k := range leaves {
+		if strings.HasPrefix(k, path+".") {
+			return true
+		}
+	}
+	return false
 }
 
 func cell(s string) string {

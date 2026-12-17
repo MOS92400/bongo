@@ -379,9 +379,15 @@ Stop the service, replace the two binaries, start it again — data in
 ```bash
 sudo systemctl stop bongo
 sudo install -m 0755 bongo bongo-import /usr/local/bin/
+bongo config check -c /etc/bongo/bongo.hcl   # validate; lists deprecated keys
 sudo systemctl start bongo
 bongo version   # confirm the new version
 ```
+
+`bongo config check` loads the file exactly as `bongo serve` does and exits 1 if
+the new version would refuse it. Deprecated keys are warnings (exit 0); the
+output names each with its replacement and never prints a value. It does not
+open the data directory or start a listener.
 
 ---
 

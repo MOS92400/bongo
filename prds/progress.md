@@ -2238,3 +2238,7 @@ Asked about the tag, the operator reversed decision 21: both findings fixed firs
 ## 2026-12-17 — 58.4 US-C2: upgrades are tested — DONE
 
 - TestUpgradeFromV017: builds v0.17.0 from its tag in a git worktree, seeds users, mail in three folders with flags and a keyword, CalDAV, CardDAV, an accepted calendar share and a setting, stops it and starts this build on the same data dir; checks IMAP, POP3, SMTP, CalDAV, CardDAV, the web, the share, the setting, blob layout and all 5 migration markers (tasks-calendar-v1 is retired). Own CI job with the tag; make test-upgrade, part of test-all. Review MINOR: comments, Makefile skip; marker-only migration check accepted in PRD 8.2
+
+## 2026-12-17 — 58.3 US-C3: deprecated keys and `bongo config check` — DONE
+
+- Deprecation table (internal/config/deprecated.go, shipped empty), one WARN per deprecated key at serve start (no values), bongo config check (same load and validation as serve, names the file, exit 0 valid / 1 invalid, no values printed), deprecated keys and blocks marked in docs/configuration.md, docs in compatibility.md and install.md section 10. Review MINOR: path now printed on error, block prefix marking, test state reset; mutation-checked. An invalid file reports deprecations only once fixed
