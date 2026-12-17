@@ -71,7 +71,7 @@ therefore start with measurement (US-S1, US-P1) and set targets from it.
 | P | Performance | US-P1 to US-P6 | v0.19 and v0.20 |
 | R | Reliability on one node | US-R1 to US-R4 | v0.20 |
 | A | Account administration | US-A1 | v0.20 |
-| C | Compatibility and stability promises | US-C1 to US-C3 | v0.21 (1.0 release candidate) |
+| C | Compatibility and stability promises | US-C1 to US-C4 | v0.21 (1.0 release candidate) |
 | Q | Release quality | US-Q1 to US-Q4 | v0.21 then 1.0.0 |
 
 Phases D, E and F are specified in `prds/active/prd-administration-v0.17.md`
@@ -607,6 +607,20 @@ the copy, or selects the text where the clipboard API is missing.
 **Status at v0.19.2:** partly met. Diff classes are pinned by
 `TestEveryConfigLeafIsClassified`; defaults, validation and a reference line
 per key are not checked, and edge and agent keys are not marked experimental.
+
+#### US-C4: bongo-import ships for every client OS
+**Size:** S. Added 2026-12-17 (operator, after a local macOS build of
+bongo-import worked).
+
+**Acceptance Criteria:**
+- [ ] "Release binaries" builds bongo-import for Linux, macOS and Windows on
+      amd64 and arm64, each in its own zip, all in `SHA256SUMS`. The server
+      binary stays Linux only.
+- [ ] `docs/importing.md` says how to install it on each OS.
+- [ ] A Homebrew formula for bongo-import (macOS and Linux) is in the
+      `bongo-project/homebrew-tap` repository. A script in this repository
+      writes it from a release's `SHA256SUMS`, a test checks the output, and
+      the release checklist has a step to update the tap.
 
 ### Phase Q: Release quality
 
