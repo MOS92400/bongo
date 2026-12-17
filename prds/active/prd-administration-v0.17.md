@@ -1015,6 +1015,8 @@ by govulncheck.
 
 ### 8.2 Candidates for the next release
 
+**2026-12-17:** every item below has a disposition (fixed, already fixed, accepted with a reason, moved to 2.0, or open for the operator) in `prd-1.0-criteria.md` section 8.3 (US-R3).
+
 Found while building Phases 49 to 51 (2026-11-29):
 
 - Account export state is node-local (`{data_dir}/exports/`): the page, the

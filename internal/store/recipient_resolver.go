@@ -15,6 +15,21 @@ import (
 // "not local", or an authenticated session would relay the mail out.
 var ErrRecipientUnavailable = errors.New("recipient unavailable")
 
+// ErrRecipientLookupFailed is returned (wrapped) by ResolveRecipient and
+// ResolveAccount when a Pebble read that decides the route (the address index,
+// the legacy alias key, an alias target or the catch-all) fails for a reason
+// other than "not found". It does not match ErrRecipientUnavailable and is not
+// "not local": the address may well be local, so callers must neither relay it
+// out nor reject it permanently. SMTP answers 451 4.3.0 and the deliver stage
+// retries the envelope. Resolution stops at the failed read and never falls
+// through to a later tier or the catch-all.
+var ErrRecipientLookupFailed = errors.New("recipient lookup failed")
+
+// lookupFailed wraps a read failure so errors.Is matches ErrRecipientLookupFailed.
+func lookupFailed(email, what string, err error) error {
+	return fmt.Errorf("resolve recipient: %s: %s: %w: %w", email, what, ErrRecipientLookupFailed, err)
+}
+
 // ErrRecipientGroup matches the error ResolveRecipient and ResolveAccount
 // return for a distribution group's address. It also matches
 // ErrRecipientUnavailable, so a caller that does not know about groups fails
@@ -86,6 +101,10 @@ func (e *GroupRecipientError) Is(target error) bool {
 //     catch-all entry accept unmatched mail; others are still rejected.
 //     Skipped when pebble is nil (same nil-guard as tier 2a). SRS0/SRS1 local
 //     parts are never matched by the catch-all.
+//
+//     A read that is not a miss (tiers 1, 2a including the alias target, and 3)
+//     stops resolution with ErrRecipientLookupFailed: never "not local", never a
+//     fall-through to a later tier or the catch-all.
 //
 //     Before any tier, an address on a domain an administrator has disabled
 //     returns ErrRecipientUnavailable (ResolveRecipient only; ResolveAccount
@@ -285,6 +304,11 @@ func (r *RecipientResolver) resolveOnce(email string, strict, allowRewrite bool)
 	var identityOwner string
 	if r.addresses != nil {
 		rec, ok, err := r.addresses.Get(email)
+		if err != nil {
+			// Not a miss: falling through could hand a real user's mail to
+			// the catch-all owner.
+			return "", lookupFailed(email, "address index", err)
+		}
 		// A group record has no user_id, so it must be decided before the
 		// guard below: skipping it would fall through to the catch-all and
 		// hand the group's mail to that owner (or relay it out).
@@ -299,8 +323,7 @@ func (r *RecipientResolver) resolveOnce(email string, strict, allowRewrite bool)
 				identityOwner = rec.UserId // tier 2c, after accounts and aliases
 			}
 		}
-		// On Pebble read error or miss, fall through to the legacy tier.
-		// A transient Pebble error does not mean the user is absent.
+		// A miss falls through to the legacy tier.
 	}
 
 	// Tier 2a: Legacy Pebble /system/alias/{addr} key.
@@ -308,6 +331,9 @@ func (r *RecipientResolver) resolveOnce(email string, strict, allowRewrite bool)
 	// Covers aliases created after the last address index migration.
 	if r.pebble != nil {
 		aliasData, aliasErr := r.pebble.Get([]byte("/system/alias/" + email))
+		if aliasErr != nil && !errors.Is(aliasErr, ErrNotFound) {
+			return "", lookupFailed(email, "alias", aliasErr)
+		}
 		if aliasErr == nil && len(aliasData) > 0 {
 			targetUsername := strings.TrimSpace(string(aliasData))
 			// The alias key matched, so this tier decides. The target is
@@ -326,7 +352,7 @@ func (r *RecipientResolver) resolveOnce(email string, strict, allowRewrite bool)
 					return r.live(email, rec.UserId, strict)
 				}
 				if err != nil {
-					return "", fmt.Errorf("resolve recipient: %s: alias target lookup: %w", email, err)
+					return "", lookupFailed(email, "alias target", err)
 				}
 			}
 			if r.system != nil || r.addresses != nil {
@@ -389,6 +415,9 @@ func (r *RecipientResolver) resolveOnce(email string, strict, allowRewrite bool)
 		if len(parts) == 2 && parts[1] != "" && !srs.IsSRS(parts[0]) {
 			domain := parts[1] // already lowercased by normalisation above
 			catchAllData, catchAllErr := r.pebble.Get(CatchAllKey(domain))
+			if catchAllErr != nil && !errors.Is(catchAllErr, ErrNotFound) {
+				return "", lookupFailed(email, "catch-all", catchAllErr)
+			}
 			if catchAllErr == nil && len(catchAllData) > 0 {
 				ownerID := strings.TrimSpace(string(catchAllData))
 				if ownerID != "" {

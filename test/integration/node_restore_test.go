@@ -363,9 +363,11 @@ func TestNodeRestoreEndToEnd(t *testing.T) {
 	for _, variant := range []struct {
 		name        string
 		dropIndexes bool
+		keepMarker  bool // with dropIndexes: leave the marker in place
 	}{
 		{name: "whole data directory"},
 		{name: "indexes and marker left out", dropIndexes: true},
+		{name: "indexes left out, marker kept", dropIndexes: true, keepMarker: true},
 	} {
 		t.Run(variant.name, func(t *testing.T) {
 			// Runbook step 3: extract into an empty directory.
@@ -375,7 +377,11 @@ func TestNodeRestoreEndToEnd(t *testing.T) {
 			}
 			runTar(t, "xzpf", archive, "-C", dir2)
 			if variant.dropIndexes {
-				for _, name := range []string{"metadata", "search", cluster.DerivedIndexMarkerName} {
+				names := []string{"metadata", "search"}
+				if !variant.keepMarker {
+					names = append(names, cluster.DerivedIndexMarkerName)
+				}
+				for _, name := range names {
 					if err := os.RemoveAll(filepath.Join(dir2, name)); err != nil {
 						t.Fatal(err)
 					}

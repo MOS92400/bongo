@@ -275,7 +275,7 @@ func (e *benchEnv) soak(ctx context.Context, o soakOptions, plan []soakRound) (*
 		return nil, err
 	}
 
-	doc.Verdicts, err = soakVerdicts(doc.Samples)
+	doc.Verdicts, err = soakVerdicts(doc.Samples, soakRaftBounds{Threshold: doc.Meta.RaftThreshold, Trailing: doc.Meta.RaftTrailing})
 	if err != nil {
 		return nil, err
 	}
@@ -688,6 +688,9 @@ func (d *soakDoc) markdown() string {
 		if v.JudgedOn == "parts" {
 			verdict += fmt.Sprintf("; judged on its parts: log peak %.2f MiB, data %.2f MiB after round %d (the first with a flush after round 1) and %.2f MiB at the end; the ratios and levelling are the data's",
 				v.WALPeak/(1<<20), v.DataFirst/(1<<20), v.BaselineRound, v.DataFinal/(1<<20))
+		}
+		if v.JudgedOn == "entries" {
+			verdict += "; judged on its entry count (trailing_logs + snapshot_threshold + the largest other round's rise), not its bytes; the byte columns are for reading only"
 		}
 		fmt.Fprintf(&b, "| %s | %.2f | %.2f | %.2f | %.2f | %.2f | %s | %s |\n", v.Component,
 			v.First/(1<<20), v.Final/(1<<20), v.Peak/(1<<20), v.FinalRatio, v.LastGrowth, lev, verdict)

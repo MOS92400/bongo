@@ -16,6 +16,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/bongo-project/bongo/internal/fsx"
 	"github.com/bongo-project/bongo/internal/observability"
 	bongov1 "github.com/bongo-project/bongo/proto/bongo/v1"
 )
@@ -458,7 +459,8 @@ func (s *SpoolStore) WriteEnvelope(dir string, env *bongov1.QueueEnvelope) error
 	tmpPath := filepath.Join(dirPath, tmpPrefix+env.Id+tmpSuffix)
 	finalPath := filepath.Join(dirPath, env.Id+envSuffix)
 
-	if err := os.WriteFile(tmpPath, data, 0o600); err != nil {
+	if err := writeFileSynced(tmpPath, data); err != nil {
+		_ = os.Remove(tmpPath)
 		return fmt.Errorf("spool: write temp %s: %w", tmpPath, err)
 	}
 
@@ -467,11 +469,46 @@ func (s *SpoolStore) WriteEnvelope(dir string, env *bongov1.QueueEnvelope) error
 		_ = os.Remove(tmpPath)
 		return fmt.Errorf("spool: rename temp to final %s: %w", env.Id, err)
 	}
+	// The envelope is not reported written until its directory entry is on
+	// disk too. Move and RecoverCrashed renames are not synced: a lost rename
+	// leaves the envelope in its previous directory, and every stage replays
+	// idempotently from its flags.
 	if dir == "incoming" {
 		s.addIncoming(1)
 	}
-
+	if err := fsx.SyncDir(dirPath); err != nil {
+		// A write to incoming/ is a fresh Enqueue: report it as failed and
+		// make it so, or the envelope would be delivered although the SMTP
+		// client got a 4xx and will resend. Every other directory is an
+		// in-place overwrite of the envelope's only copy (processing/ between
+		// stages, quarantine/ on release or rescan): removing it would lose
+		// accepted mail, so it stays and only the error is returned.
+		if dir == "incoming" {
+			if rmErr := os.Remove(finalPath); rmErr == nil {
+				s.addIncoming(-1)
+			}
+		}
+		return fmt.Errorf("spool: sync %s after writing %s: %w", dir, env.Id, err)
+	}
 	return nil
+}
+
+// writeFileSynced writes data to a new file at path and flushes it to stable
+// storage before closing, so a power loss cannot leave the file empty.
+func writeFileSynced(path string, data []byte) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600) // #nosec G304 -- a temp name beneath the spool directory
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(data); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := fsx.SyncFile(f); err != nil {
+		_ = f.Close()
+		return fmt.Errorf("sync: %w", err)
+	}
+	return f.Close()
 }
 
 // Remove deletes the envelope file for id from dir.

@@ -514,16 +514,21 @@ func (p *DeliverProcessor) Process(ctx context.Context, env *bongov1.QueueEnvelo
 		}
 	}
 
-	// Parse Date header; fall back to envelope received_at, then now.
+	// The receive time is the server's: the acceptance time the SMTP session
+	// (or a fetch) put on the envelope, then now. The sender's Date header is
+	// never used, so a sender cannot backdate mail or float it to the top. The
+	// clock is read here, before ApplyCommand, never in the FSM.
 	receivedAt := time.Unix(env.ReceivedAt, 0)
 	if env.ReceivedAt == 0 {
 		receivedAt = time.Now()
 	}
-	if parsed != nil {
-		if dateHeader := parsed.GetHeader("Date"); dateHeader != "" {
-			if t, err2 := mail.ParseDate(dateHeader); err2 == nil {
-				receivedAt = t
-			}
+	// Mail collected from a remote account is old mail being brought over,
+	// like an import: it keeps its Date header, so a first fetch of years of
+	// mail is not all dated today. A Date later than the fetch is ignored, so
+	// a fetched message cannot float itself to the top either.
+	if env.FetchAccount != "" && parsed != nil {
+		if t, err := mail.ParseDate(parsed.GetHeader("Date")); err == nil && !t.After(receivedAt) {
+			receivedAt = t
 		}
 	}
 
@@ -685,6 +690,15 @@ func (p *DeliverProcessor) Process(ctx context.Context, env *bongov1.QueueEnvelo
 		rcptStart := time.Now()
 		userID, err := p.resolver.ResolveRecipient(rcpt)
 		tResolve += mark(rcptStart)
+		if errors.Is(err, store.ErrRecipientLookupFailed) {
+			// A storage read failed, so the recipient may well be local: the
+			// message was accepted and must not lose them. Retry the whole
+			// envelope with backoff. Returning here, before forwards, vacation
+			// and calendar side effects run after the loop, is what makes the
+			// retry safe: every earlier destination is in DeliveredDestinations.
+			p.logger.Warn("deliver: recipient lookup failed, retrying later", "id", env.Id, "error", err)
+			return nil, pipeline.Temporary(fmt.Errorf("deliver: resolve recipient: %w", err))
+		}
 		if err != nil {
 			p.logger.Warn("deliver: unknown recipient, skipping", "recipient", rcpt, "error", err, "id", env.Id)
 			continue

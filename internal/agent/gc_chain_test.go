@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"os"
 	"testing"
 	"time"
@@ -60,11 +61,11 @@ func TestExpungeToBlobDeletionChain(t *testing.T) {
 		t.Fatal("MailMeta survived two sightings: the keys the chain should delete still exist")
 	}
 
-	prevBlobs := a.sweepOrphanedBlobs(map[string]bool{}, minAge, false)
+	prevBlobs := a.sweepOrphanedBlobs(context.Background(), map[string]bool{}, minAge, false)
 	if !prevBlobs[hash] || !a.Blobs.Exists(hash) {
 		t.Fatalf("after the first blob pass the blob must be a candidate and still exist: %v", prevBlobs)
 	}
-	a.sweepOrphanedBlobs(prevBlobs, minAge, false)
+	a.sweepOrphanedBlobs(context.Background(), prevBlobs, minAge, false)
 	if a.Blobs.Exists(hash) {
 		t.Fatal("blob survived two candidate passes")
 	}

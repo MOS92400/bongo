@@ -83,9 +83,26 @@ type soakVerdict struct {
 	WALPeak       float64 `json:"wal_peak_bytes,omitempty"`
 }
 
+// The server's Raft log defaults, used when the manifest records 0 for a
+// bound (the server's own default was in force).
+const (
+	// soakDefaultSnapshotThreshold is cluster.raft.snapshot_threshold's
+	// default (internal/config).
+	soakDefaultSnapshotThreshold = 8192
+	// soakDefaultTrailingLogs is hashicorp/raft's default TrailingLogs, which
+	// the server keeps when cluster.raft.trailing_logs is 0.
+	soakDefaultTrailingLogs = 10240
+)
+
+// soakRaftBounds are the Raft settings the server ran with. A zero field
+// means the server default.
+type soakRaftBounds struct {
+	Threshold, Trailing int
+}
+
 // soakVerdicts judges every component that appears in the samples. It needs
 // at least three rounds: a round-1 figure, a previous one and a final one.
-func soakVerdicts(samples []soakSample) ([]soakVerdict, error) {
+func soakVerdicts(samples []soakSample, raft soakRaftBounds) ([]soakVerdict, error) {
 	if len(samples) < 3 {
 		return nil, fmt.Errorf("a verdict needs at least 3 rounds, got %d", len(samples))
 	}
@@ -112,6 +129,10 @@ func soakVerdicts(samples []soakSample) ([]soakVerdict, error) {
 	out := make([]soakVerdict, 0, len(names))
 	for _, c := range names {
 		if v, ok := soakPebbleVerdict(samples, c); ok {
+			out = append(out, v)
+			continue
+		}
+		if v, ok := soakRaftLogVerdict(samples, raft); ok && c == "raft_log" {
 			out = append(out, v)
 			continue
 		}
@@ -145,6 +166,64 @@ func soakVerdicts(samples []soakSample) ([]soakVerdict, error) {
 		out = append(out, v)
 	}
 	return out, nil
+}
+
+// soakRaftLogVerdict judges raft_log on its entry count, not its bytes. A
+// snapshot trims the log to trailing_logs entries, and the log then grows by
+// the writes that arrive before the next snapshot, so the entry count is
+// bounded by trailing + threshold plus the writes of one snapshot interval. The
+// bytes are no test of that: the log's size after round 1 depends on where in
+// that cycle round 1 ended, so a plain byte ratio fails a bounded log.
+//
+// The soak cannot see the writes per snapshot interval, so the slack is the
+// largest rise in the entry count between two consecutive rounds other than
+// the round being judged, which is data-derived (a round spans at least one
+// interval of writes). ok is false when there are no entry counts in any round (a server
+// that predates the metric); the caller then applies the byte test.
+func soakRaftLogVerdict(samples []soakSample, raft soakRaftBounds) (soakVerdict, bool) {
+	haveEntries := false
+	for _, s := range samples {
+		if s.RaftLogEntries > 0 {
+			haveEntries = true
+		}
+	}
+	if !haveEntries {
+		return soakVerdict{}, false
+	}
+	threshold, trailing := raft.Threshold, raft.Trailing
+	if threshold <= 0 {
+		threshold = soakDefaultSnapshotThreshold
+	}
+	if trailing <= 0 {
+		trailing = soakDefaultTrailingLogs
+	}
+	v := soakVerdict{Component: "raft_log", JudgedOn: "entries"}
+	steps := make([]float64, len(samples))
+	for i, s := range samples {
+		v.Peak = max(v.Peak, s.Components["raft_log"])
+		if i > 0 {
+			steps[i] = s.RaftLogEntries - samples[i-1].RaftLogEntries
+		}
+	}
+	v.First, v.Final = samples[0].Components["raft_log"], samples[len(samples)-1].Components["raft_log"]
+	v.Levelled = levelled(samples[len(samples)-3:], "raft_log")
+	for i, s := range samples {
+		// A round's own rise is left out of its slack: a log that jumps in one
+		// round must not excuse itself.
+		slack := 0.0
+		for j := 1; j < len(steps); j++ {
+			if j != i {
+				slack = max(slack, steps[j])
+			}
+		}
+		if s.RaftLogEntries > float64(trailing+threshold)+slack {
+			v.Reason = fmt.Sprintf("round %d: raft log holds %.0f entries, above trailing_logs %d + snapshot_threshold %d + one round's writes %.0f",
+				s.Round, s.RaftLogEntries, trailing, threshold, slack)
+			return v, true
+		}
+	}
+	v.Bounded = true
+	return v, true
 }
 
 // levelled reports whether the component is present in every given round and

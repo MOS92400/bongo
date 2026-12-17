@@ -898,6 +898,15 @@ func (s *Session) rcpt(to string, opts *gosmtp.RcptOptions) error {
 		return nil
 	}
 
+	// A storage read failed, so the address may well be local. It must come
+	// before every branch below: a 550 would reject a real user permanently,
+	// and treating it as not local would relay the mail out on an
+	// authenticated session. The client retries.
+	if errors.Is(resolveErr, store.ErrRecipientLookupFailed) {
+		s.logger.Warn("smtp: RCPT deferred: recipient lookup failed", "to", to, "error", resolveErr)
+		return &gosmtp.SMTPError{Code: 451, EnhancedCode: gosmtp.EnhancedCode{4, 3, 0}, Message: "Temporary lookup failure"}
+	}
+
 	// A group address. This must precede the unavailable branch below, which
 	// a group error also matches. With no expander wired the group is refused
 	// like an unavailable mailbox.

@@ -1650,12 +1650,19 @@ func (h *ComposeHandler) GALSearch(w http.ResponseWriter, r *http.Request) {
 		if seen[lower] {
 			continue
 		}
+		// The stored profile is the authority on the account kind and on
+		// whether it is disabled: at most 10 reads, and no change to the
+		// index. A disabled account is skipped before it takes a slot or
+		// marks its address as seen. An unreadable profile (nil) is still
+		// offered, as before.
+		p := h.galProfile(e)
+		if p != nil && p.Disabled {
+			continue
+		}
 		seen[lower] = true
 		galCount++
 		item := galJSON{Key: lower, Email: e.Email, DisplayName: e.DisplayName, Source: "gal"}
-		// The stored profile is the authority on the account kind: at most
-		// 10 reads, and no change to the index.
-		if p := h.galProfile(e); p != nil && p.Kind == "resource" {
+		if p != nil && p.Kind == "resource" {
 			item.Kind, item.ResourceType = p.Kind, p.ResourceType
 			item.Label = i18n.T(locale, "calendar.resourceRoom")
 			if p.ResourceType == "equipment" {

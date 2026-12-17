@@ -2,6 +2,7 @@ package agent
 
 import (
 	"bytes"
+	"context"
 	"os"
 	"strings"
 	"testing"
@@ -98,7 +99,7 @@ func TestDedupHitSurvivesGCRevalidationBeforeCommit(t *testing.T) {
 	}
 
 	// GC re-validation runs here: after StoreSplit, before the commit.
-	if _, _, err := a.deleteSweptBlobs(toDelete, cutoff, false); err != nil {
+	if _, _, err := a.deleteSweptBlobs(context.Background(), toDelete, cutoff, false); err != nil {
 		t.Fatalf("deleteSweptBlobs: %v", err)
 	}
 
@@ -133,7 +134,7 @@ func TestDeleteSweptBlobsSparesBlobTouchedAfterPlan(t *testing.T) {
 		t.Fatalf("Put dedup: %v", err)
 	}
 
-	deleted, spared, err := a.deleteSweptBlobs(toDelete, cutoff, false)
+	deleted, spared, err := a.deleteSweptBlobs(context.Background(), toDelete, cutoff, false)
 	if err != nil {
 		t.Fatalf("deleteSweptBlobs: %v", err)
 	}
@@ -145,7 +146,7 @@ func TestDeleteSweptBlobsSparesBlobTouchedAfterPlan(t *testing.T) {
 	}
 
 	// Dry run reports it as spared too.
-	_, sparedDry, err := a.deleteSweptBlobs(toDelete, cutoff, true)
+	_, sparedDry, err := a.deleteSweptBlobs(context.Background(), toDelete, cutoff, true)
 	if err != nil || len(sparedDry) != 1 {
 		t.Errorf("dryrun spared=%v err=%v, want the touched blob spared", sparedDry, err)
 	}
@@ -163,7 +164,7 @@ func TestDeleteSweptBlobsStillDeletesUntouchedOldBlob(t *testing.T) {
 	backdateAllBlobs(t, a, dir)
 	toDelete, cutoff := planOrphans(t, a)
 
-	deleted, spared, err := a.deleteSweptBlobs(toDelete, cutoff, false)
+	deleted, spared, err := a.deleteSweptBlobs(context.Background(), toDelete, cutoff, false)
 	if err != nil || deleted != 1 || len(spared) != 0 {
 		t.Fatalf("deleted=%d spared=%v err=%v, want 1 deleted", deleted, spared, err)
 	}
@@ -187,7 +188,7 @@ func TestSweepOrphanedBlobsSparesDedupWriteBetweenPlanAndDelete(t *testing.T) {
 	backdateAllBlobs(t, a, dir)
 
 	// Pass 1 seeds the candidate set; nothing is deleted on first sighting.
-	prev := a.sweepOrphanedBlobs(map[string]bool{}, time.Hour, false)
+	prev := a.sweepOrphanedBlobs(context.Background(), map[string]bool{}, time.Hour, false)
 	if !prev[hash] {
 		t.Fatalf("setup: %s should be a candidate after pass 1, got %v", hash, prev)
 	}
@@ -200,7 +201,7 @@ func TestSweepOrphanedBlobsSparesDedupWriteBetweenPlanAndDelete(t *testing.T) {
 			t.Errorf("dedup Put: %v", err)
 		}
 	}
-	a.sweepOrphanedBlobs(prev, time.Hour, false)
+	a.sweepOrphanedBlobs(context.Background(), prev, time.Hour, false)
 	if !hookRan {
 		t.Fatal("hook did not run: the blob was not planned for deletion")
 	}

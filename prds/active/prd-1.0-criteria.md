@@ -460,15 +460,24 @@ copy is the disaster-recovery path. Runbook: `docs/node-restore.md`.
 **Size:** M.
 
 **Acceptance Criteria:**
-- [ ] Every item in section 8.2 of the v0.17 PRD and of this PRD that applies
+- [x] Every item in section 8.2 of the v0.17 PRD and of this PRD that applies
       to a single node is fixed or recorded as accepted for 1.0, with the
       reason. Multi-node and agent items move to the 2.0 PRD.
-- [ ] Known items at the time of writing: `GET /api/gal` has no rate limiter
+- [x] Known items at the time of writing: `GET /api/gal` has no rate limiter
       (since fixed: 600 calls per user per hour, `GALRequestsPerHour`);
       per-user send limits cover submission and web compose only;
       uuencoded bodies and `message/global` are not inspected by the
       attachment policy; registration-listener connection cap and log rate
       limit.
+
+**Status (2026-12-17, 57.8):** done. Every 8.2 item of both PRDs has a
+disposition in section 8.3. Fourteen fixed in 57.8, including a pipeline
+panic recover, fsync of spool and blob writes, retry on a recipient lookup
+failure, missing index directories detected at start, orphan GC that
+follows shutdown, and the server receive time (operator decision). Known
+items: the GAL limiter was already fixed; send limits, uuencode and
+`message/global` are accepted with reasons; the registration listener moved
+to 2.0 theme E.
 
 #### US-R4: Spam reports from mail clients train the filter
 **Size:** M. **Source:** operator, 2026-12-04.
@@ -984,3 +993,117 @@ Not planned:
   waits on `done` for a value that never comes. Seen with
   `TestRequireAppPasswordsOnRealDAVRoutes`. Do not wait in the cleanup once
   the error was read.
+
+- (operator 2026-12-17) `bongo-import` for macOS: releases ship Linux zips
+  only; `bongo-import` cross-compiles for darwin/arm64 cleanly. The operator
+  tries a local build first; then a Homebrew formula for the binary (darwin
+  zips in the release, a tap). Release scope to be set.
+
+### 8.3 US-R3 dispositions (2026-12-17)
+
+Every item in 8.2 of this PRD and of `prd-administration-v0.17.md` was checked
+against the code at 242af947. Multi-node and agent items moved to
+`prds/research/prd-2.0-clustering.md` (themes B and E). Items are named by
+their opening words.
+
+**Fixed in 57.8:**
+
+| Item | Fix |
+|---|---|
+| (US-R1) A poison message that crashes the process | A stage panic is recovered; the envelope goes to `error/` and the worker keeps running. |
+| (US-P6) Durability observation: the pipeline spool and the blob store | Spool envelopes and blobs are fsynced, file and directory, before the write is reported done. |
+| (US-R1) A store error in the recipient resolver | A read failure is a temporary failure and is retried; an unknown recipient is skipped as before. |
+| (US-R2) A clean-shutdown marker left next to missing index directories | The start rebuilds when `metadata/` or `search/` is missing, whatever the marker says. |
+| (v0.19 load test) Stopping the server with 616,000 envelopes | Orphan GC follows the shutdown context; a cancelled pass deletes nothing. |
+| (US-S2) The rebuild borrows the per-user SQLite database | SQLite is borrowed on the first mail record only. |
+| (US-S4) The Raft log went to 21,240 entries | The soak judges `raft_log` by entries. |
+| (v0.19 verification) Older bulk action log lines | Bulk action logs carry no folder names. |
+| (v0.19 verification) Running a filter on existing mail | Design note written. |
+| (v0.19 verification) The notes for `storage.compress_blobs` | Mixed-version lines added. |
+| v0.17: Compose autocomplete offers disabled accounts (Directory book item, second half) | Disabled accounts are skipped. |
+| v0.17: `GET /calendar/export` answers 500 | An empty calendar exports as 200 with an empty VCALENDAR. |
+| v0.17: `TestSamplerScrapesAtTheInterval`, `TestIMAPFullRoundTrip` | No longer timing-dependent. |
+| v0.17: The stored receive time of a message | Operator decision 2026-12-17: delivered mail stores the server's receive time. APPEND with a date and `bongo-import` keep the given date; mail fetched from a remote account keeps its Date header unless it is later than the fetch. |
+
+**Already fixed before 57.8:** (US-P4) only the mail rebuild borrows;
+(US-S1) GO-2026-5543, go-ntlmssp at v0.1.1; (v0.19 CI) `TestSplitParamsLinear`,
+the 14 December flakes and `runWiringAgent` (2b4ff2f2); (v0.19 load test, 7.4)
+the login rate, by US-P3; v0.17: the pipeline temporary-failure path (US-R1),
+greylisting (#47), certificate reload without restart (#102), live
+anti-spam and anti-virus settings (#49, #98), per-user send limits (#105),
+contact and calendar export (#109), the "DESIGN ONLY" note, both
+`TestPebbleMetricsAreOptIn` entries, `TestFetchPageWiredWithTester`, and the
+`GET /api/gal` rate limiter (600 per user per hour, `GALRequestsPerHour`).
+
+**Accepted for 1.0:**
+
+| Item | Reason |
+|---|---|
+| (US-P4) Backfill passes reopen every account's database | Each pass runs every 30 minutes; an account with no database is not opened, and opens stay within the LRU caps. |
+| (US-S2) The tag handlers re-index the message themselves | The second write is the same document, costs one blob read, and makes the tag searchable when the request returns. |
+| (US-S2) Quick-scale one-at-a-time index ratio is 0.122x | The medium scale meets the 0.12x target; the quick scale is 2% over on a sample too small to gate. |
+| (US-S3) A deterministic merge-plan measurement | A measurement method, not a defect; merge settings stay as shipped. |
+| (US-P6) Several recipients and copy mailboxes in one Raft entry | Throughput only; a safe fold needs a new command and changes the deliver retry, so it waits for the measured delivery ceiling. |
+| (US-P6) The applied-index watermark is the third synced write | Throughput only; correct as is. |
+| (US-P6) `RaftStore.StoreLogs` syncs each entry separately | Throughput only; revisit if the delivery-ceiling measurement shows the commit path is the limit. |
+| (US-S4) An account that is deleted from and then never touched again | The space is reclaimed when the index next opens and merges. |
+| (US-S5) Compression decode speed on large messages | Compression is opt-in; the default is reconsidered after 1.0. |
+| (US-P2) A catch-up re-indexes the user's whole mailbox | A catch-up runs only after the queue overflowed for that user; correct, only slower. |
+| (US-P2) The catch-up and the start-up rebuild pass no spam score | No query uses `spam_score` yet. |
+| (US-R4) IMAP training runs before the tagged OK | Bounded by the 120 per hour budget and stops at the first failure; only the acting client waits. |
+| (US-R4) One bulk client action can spend the shared 120/hour budget | Documented; the shared budget is deliberate so a client cannot double it. |
+| (US-R4) The toolbar Spam button on a virtual mailbox | The handler refuses virtual mailbox names, so a wrong link fails with 404 and cannot train another message. |
+| (US-R2) The node restore test proves password hashes travel | A node restore copies Pebble whole; app passwords and TOTP secrets are profile keys like the hash. |
+| (US-R1) ... or a preferences read (second half) | A preferences read error only skips forwarding; the mail is still delivered locally. |
+| (US-P3) The verified-credential cache holds a fixed 65,536 entries | About 10 MiB, small for a single node. |
+| (US-P3) loadgen classes a handshake-cap close | Test tool only; `bongo_tls_handshake_refused_total` tells them apart. |
+| (US-P3) The web re-auth check and the TOTP backup-code compares | Both run inside an authenticated session, so they cannot be part of a reconnect wave. |
+| (US-P3) The per-source handshake share is fixed | Production faces the internet directly; behind a TCP load balancer use PROXY protocol. |
+| (v0.19 load test, 7.6) A full rebuild grows the search index | Only after an unclean stop; the storage-low gate refuses new mail before the disk fills. |
+| (v0.19 load test, 7.6, 7.8) A rebuild keeps every listener closed | Only after an unclean stop; serving incomplete indexes would hide mail. The orphan GC fix removes the common cause. |
+| (v0.19 load test, 7.6) The bulk loader holds a user's search documents | Test tool only. |
+| (v0.19 load test, 7.8) The address index migration runs on every start | Startup only; the idempotent pass also restores records revoked just before it. |
+| (v0.19 load test, 7.8) At 0 bytes free, 150 IMAP flag changes | The gate refuses writes that add content; flag changes, moves and deletes stay allowed so users can free space. |
+| (v0.19 load test, 7.8) Mail queued while the relay is down | Delivered within one retry interval (at most 30 minutes) after the relay returns, the usual MTA behaviour. |
+| (v0.19 load test, 7.5) At 10,000 accounts, counting the messages | Slow only with the CPU saturated; a maintained count touches every mailbox command (size L). |
+| (v0.19 load test) loadgen probe does not reconnect | Test tool only. |
+| v0.17: Account export state (memory half) | Contacts, events and tasks are small inline records; mail is streamed. |
+| v0.17: `auth.ldap.auto_provision` timing | Documented; only with auto-provisioning on, and the login limiter bounds probing. |
+| v0.17: S/MIME trust store | Intermediates must allow e-mail protection; a separate e-mail root store is a later feature. |
+| v0.17: Distribution groups not in the CardDAV Directory book | Feature gap; groups expand in compose and at RCPT. |
+| v0.17: Backups read on the running node (memory half) | One map entry per message, bounded by the result limit. |
+| v0.17: The web Directory book has no per-user budget | Bounded by the per-domain cache (60 s, one fill at a time). |
+| v0.17: Client-certificate login after turning off 2FA | The user registered the certificates and re-authenticates to turn 2FA off; password changes and admin resets clear them. |
+| v0.17: Restore brings back mail and tag definitions only | Documented; a whole-node restore (`docs/node-restore.md`) covers the rest. |
+| v0.17: `ldap_directory.port` 0 and -1 | Documented, deliberate. |
+| v0.17: `TestACMEIssuesAndServesEveryListener` timed out once | One timeout on an overloaded runner; not seen since. |
+| v0.17: Per-user send limits cover submission and web compose only | Generated mail uses the compose limiters, local forwards draw on the author's budget, and forwards and vacation replies keep their own hourly caps. |
+| v0.17: Uuencoded bodies and `message/global` | Documented; both are rare and the scanners still see the raw message. |
+| v0.17: `/admin/version` | Domain admins see build info only; the update-check status is global-admin only. |
+
+**Moved to 2.0** (`prd-2.0-clustering.md`): v0.17 account export state is
+node-local (theme B); v0.17 backups read on a follower that can lag (theme B);
+v0.17 `DepositMessage` trusts caller flags (theme E); the registration
+listener's connection cap and log rate limit (theme E, `agent_server`).
+
+**Open for the operator** (measurements on the load-test VMs or a decision):
+(US-S1) full-scale storage report; (US-S3) 100 KiB per account on Linux and the
+index drain speed; (US-P1) agreement criterion; (US-S4) Linux soak and the
+`auto_vacuum` comparison; (US-S5) compression on a real corpus; (US-P5) memory
+with the indexer backed up; operator review of web search; the delivery
+ceiling; (7.6) 4 KB messages take 8 KB on disk, which contradicts decision 14's
+2.8% block rounding, so confirm before decision 14 stands; (7.5) the two CalDAV
+500s; (7.7) the 24-hour memory rise; report-compare fsync figure; the v0.17
+native-speaker check (US-Q3); the infra repo's "behind Traefik" comment
+(InfraWork). These stay open and do not block US-R3.
+
+**New follow-ups found by 57.8** (not blocking 1.0):
+- Thirteen single-message web log lines in `internal/web/handlers/mail.go`
+  still carry a folder name (auto-mark-seen, mbox import, flag, move,
+  archive, tags, delete, spam). 57.8 removed them from the bulk path only.
+- Measure the new spool and blob fsyncs on Linux ext4 (the bench in
+  `docs/storage.md` is darwin only), and consider skipping the directory sync
+  for the intermediate `processing/` writes, which replay idempotently.
+- The offline bulk loader turns the per-blob flush off
+  (`BlobStore.SetDurable(false)`); an interrupted or power-cut load is
+  reloaded, which the bulk marker already forces.

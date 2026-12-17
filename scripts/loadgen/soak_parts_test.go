@@ -174,7 +174,7 @@ func pebbleSamples(rounds ...pebbleRound) []soakSample {
 
 func verdictOf(t *testing.T, s []soakSample, c string) soakVerdict {
 	t.Helper()
-	got, err := soakVerdicts(s)
+	got, err := soakVerdicts(s, soakRaftBounds{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -307,7 +307,7 @@ func TestSoakMarkdownPebbleParts(t *testing.T) {
 		pebbleRound{tables: 1, wal: 1, flushes: 2, snapTables: 1, snapWAL: 0.5},
 		pebbleRound{tables: 1, wal: 1, flushes: 3, snapTables: 1, snapWAL: 0.5},
 	)
-	v, err := soakVerdicts(s)
+	v, err := soakVerdicts(s, soakRaftBounds{})
 	if err != nil {
 		t.Fatal(err)
 	}

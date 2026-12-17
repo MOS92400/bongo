@@ -119,6 +119,7 @@ The `Agent` struct is the central orchestrator. Config is loaded and validated i
    starts, `NewRaftNode` skips raft's snapshot restore unless Pebble is behind the newest
    snapshot, and rebuilds SQLite and Bleve (mail, contacts and events) from Pebble, after resetting per-user Bleve indexes built with an older mapping, unless the last run left the
    clean-shutdown marker `{data_dir}/derived-indexes.clean` at the current applied index
+   and the `metadata` and `search` directories existed before the stores opened
    (`internal/cluster/startup.go`). The start removes the marker; `Shutdown` writes it after
    the index worker drains and the index stores close.
 2. `Run`: HTTP router built, wait for a Raft leader, gossip, FSM indexer, blob sync, then SMTP,

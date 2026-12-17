@@ -12,6 +12,7 @@ import (
 
 	"github.com/hashicorp/raft"
 
+	"github.com/bongo-project/bongo/internal/fsx"
 	"github.com/bongo-project/bongo/internal/store"
 )
 
@@ -75,7 +76,7 @@ func WriteDerivedIndexMarker(dataDir string, index uint64) error {
 		_ = os.Remove(name)
 		return fmt.Errorf("placing derived-index marker: %w", err)
 	}
-	return syncDir(dataDir)
+	return fsx.SyncDir(dataDir)
 }
 
 // errMarkerUnreadable marks a marker file that exists but does not parse.
@@ -110,22 +111,7 @@ func removeDerivedIndexMarker(dataDir string) error {
 	if err != nil {
 		return fmt.Errorf("removing derived-index marker: %w", err)
 	}
-	return syncDir(dataDir)
-}
-
-func syncDir(dir string) error {
-	d, err := os.Open(dir) // #nosec G304 -- the operator's data directory
-	if err != nil {
-		return fmt.Errorf("opening %s to sync: %w", dir, err)
-	}
-	if err := d.Sync(); err != nil {
-		_ = d.Close()
-		return fmt.Errorf("syncing %s: %w", dir, err)
-	}
-	if err := d.Close(); err != nil {
-		return fmt.Errorf("closing %s: %w", dir, err)
-	}
-	return nil
+	return fsx.SyncDir(dataDir)
 }
 
 // checkDerivedIndexes runs before Raft starts and decides whether the derived
@@ -136,9 +122,13 @@ func syncDir(dir string) error {
 // FSM.Restore rebuilds the indexes itself, so rebuilding here as well would
 // only double the work.
 //
+// missingDirs names the index directories (see MissingIndexDirs) that did not
+// exist when the process started, before the stores created them. A marker
+// next to a missing directory is stale however current its index.
+//
 // The rebuild is synchronous and runs before any listener opens: serving with
 // incomplete indexes would hide mail from lists and search.
-func checkDerivedIndexes(dataDir string, ps *store.PebbleStore, blobs *store.BlobStore, metadata *store.MetadataManager, search SearchIndexer, logger *slog.Logger, restoreOnStart bool) error {
+func checkDerivedIndexes(dataDir string, ps *store.PebbleStore, blobs *store.BlobStore, metadata *store.MetadataManager, search SearchIndexer, logger *slog.Logger, restoreOnStart bool, missingDirs ...string) error {
 	markerIdx, present, readErr := ReadDerivedIndexMarker(dataDir)
 	if readErr != nil && !errors.Is(readErr, errMarkerUnreadable) {
 		return readErr
@@ -180,6 +170,9 @@ func checkDerivedIndexes(dataDir string, ps *store.PebbleStore, blobs *store.Blo
 	case markerIdx != applied:
 		logger.Warn("fsm: rebuilding derived indexes: clean-shutdown marker does not match the applied index",
 			"marker_index", markerIdx, "applied_index", applied)
+	case len(missingDirs) > 0:
+		logger.Warn("fsm: rebuilding derived indexes: "+missingDirs[0]+" directory missing at start despite a current clean-shutdown marker",
+			"missing", missingDirs, "applied_index", applied)
 	case stale:
 		// Logged above; the clean-shutdown marker alone would have skipped
 		// the rebuild.
@@ -235,6 +228,7 @@ type RaftNodeOption func(*raftNodeOptions)
 
 type raftNodeOptions struct {
 	indexCheck bool
+	missing    []string
 	dataDir    string
 	search     SearchIndexer
 }
@@ -244,10 +238,31 @@ type raftNodeOptions struct {
 // DerivedIndexMarkerName), and rebuild them from Pebble when they may not
 // have. search is given to the FSM before raft starts, so the rebuild here
 // and a snapshot restore on start both re-index Bleve as well as SQLite.
-func WithDerivedIndexCheck(dataDir string, search SearchIndexer) RaftNodeOption {
+//
+// missing is the result of MissingIndexDirs taken before the metadata and
+// search managers opened (they create their directories); nil when unknown.
+func WithDerivedIndexCheck(dataDir string, search SearchIndexer, missing []string) RaftNodeOption {
 	return func(o *raftNodeOptions) {
+		o.missing = missing
 		o.indexCheck = true
 		o.dataDir = dataDir
 		o.search = search
 	}
+}
+
+// MissingIndexDirs reports which of the derived-index directories under
+// dataDir ("metadata", "search") do not exist. Call it before opening the
+// metadata and search managers, which create them: after that it always
+// returns nothing. Any error other than not-exist is returned.
+func MissingIndexDirs(dataDir string) ([]string, error) {
+	var missing []string
+	for _, name := range []string{"metadata", "search"} {
+		if _, err := os.Stat(filepath.Join(dataDir, name)); err != nil {
+			if !errors.Is(err, os.ErrNotExist) {
+				return nil, fmt.Errorf("checking the %s directory: %w", name, err)
+			}
+			missing = append(missing, name)
+		}
+	}
+	return missing, nil
 }

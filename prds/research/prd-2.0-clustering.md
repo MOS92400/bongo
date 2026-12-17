@@ -50,6 +50,11 @@ store (bongo-orig `src/agents/store`; see the 1.0 PRD, section 6).
   replacement documented and tested.
 - The Raft address problem after a moved data directory (load-test dry run
   finding 14).
+- Account export state is node-local (`{data_dir}/exports/`): the page and
+  download work only on the node that ran the export (from v0.17 8.2, moved
+  by US-R3).
+- `bongo backup` reads on the node that runs it; a follower can lag the
+  leader (from v0.17 8.2, moved by US-R3).
 
 ### C. Sharding users
 - A placement directory (user to shard group), itself replicated, read on
@@ -78,6 +83,8 @@ store (bongo-orig `src/agents/store`; see the 1.0 PRD, section 6).
   terminates protocols and routes, and remote agents for SMTP, anti-spam and
   anti-virus, including a safe `DepositMessage` (today it trusts caller
   flags and stage results) and dispatch.
+- The agent registration listener (`agent_server`, off by default, mTLS)
+  has no connection cap and no log rate limit (moved by US-R3).
 
 ### F. Directory limits at cluster scale
 - With sharding, each shard's file layout follows 1.0's US-S6; this theme

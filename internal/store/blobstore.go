@@ -12,6 +12,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/bongo-project/bongo/internal/fsx"
 )
 
 // ErrInvalidHash is returned when a blob hash fails validation.
@@ -100,6 +102,10 @@ type BlobStore struct {
 	// compress selects the format of newly written blobs (see
 	// blobcompress.go). Reads never depend on it.
 	compress atomic.Bool
+
+	// unsynced turns off the per-blob flush (SetDurable) for an offline bulk
+	// load of a disposable fixture.
+	unsynced atomic.Bool
 }
 
 const (
@@ -280,6 +286,14 @@ func (bs *BlobStore) PutReader(r io.Reader) (string, int64, error) {
 		return "", 0, errors.Join(fmt.Errorf("writing blob: %w", err), closeErr, removeErr)
 	}
 
+	// A raw temp that will be renamed into place must be flushed first. One
+	// that is about to be compressed is discarded, so it is not.
+	if !bs.willCompress(size) {
+		if err := bs.syncFile(tmp); err != nil {
+			closeErr := tmp.Close()
+			return "", 0, errors.Join(fmt.Errorf("syncing blob: %w", err), closeErr, cleanupTempFile(tmpPath))
+		}
+	}
 	if err := tmp.Close(); err != nil {
 		removeErr := cleanupTempFile(tmpPath)
 		return "", 0, errors.Join(fmt.Errorf("closing temp file: %w", err), removeErr)
@@ -299,12 +313,19 @@ func (bs *BlobStore) PutReader(r io.Reader) (string, int64, error) {
 	}
 
 	stored := size
-	if bs.compress.Load() && size >= minCompressSize && size <= maxCompressSize {
+	if bs.willCompress(size) {
 		var sum [sha256.Size]byte
 		copy(sum[:], h.Sum(nil))
 		cPath, cSize, cErr := bs.compressTemp(tmpPath, sum, size)
 		if cErr != nil {
 			return "", 0, errors.Join(cErr, cleanupTempFile(tmpPath))
+		}
+		if cPath == "" && !bs.unsynced.Load() {
+			// Compression did not pay: the raw temp is the file that gets
+			// renamed, and it was not flushed above.
+			if err := syncPath(tmpPath); err != nil {
+				return "", 0, errors.Join(fmt.Errorf("syncing blob: %w", err), cleanupTempFile(tmpPath))
+			}
 		}
 		if cPath != "" {
 			if err := cleanupTempFile(tmpPath); err != nil {
@@ -315,9 +336,10 @@ func (bs *BlobStore) PutReader(r io.Reader) (string, int64, error) {
 	}
 
 	destPath := bs.blobPath(hash)
-	if err := os.MkdirAll(filepath.Dir(destPath), 0o750); err != nil {
+	made, err := bs.mkPrefixDir(destPath)
+	if err != nil {
 		removeErr := cleanupTempFile(tmpPath)
-		return "", 0, errors.Join(fmt.Errorf("creating prefix dir: %w", err), removeErr)
+		return "", 0, errors.Join(err, removeErr)
 	}
 
 	if err := os.Rename(tmpPath, destPath); err != nil {
@@ -325,6 +347,9 @@ func (bs *BlobStore) PutReader(r io.Reader) (string, int64, error) {
 		return "", 0, errors.Join(fmt.Errorf("renaming blob: %w", err), removeErr)
 	}
 	bs.noteAdded(stored)
+	if err := bs.syncPlaced(destPath, made); err != nil {
+		return "", 0, err
+	}
 
 	return hash, size, nil
 }
@@ -476,6 +501,10 @@ func (bs *BlobStore) writeAtomically(hash string, writeFn func(*os.File) error) 
 		return errors.Join(fmt.Errorf("writing blob: %w", err), closeErr, removeErr)
 	}
 
+	if err := bs.syncFile(tmp); err != nil {
+		closeErr := tmp.Close()
+		return errors.Join(fmt.Errorf("syncing blob: %w", err), closeErr, cleanupTempFile(tmpPath))
+	}
 	if err := tmp.Close(); err != nil {
 		removeErr := cleanupTempFile(tmpPath)
 		return errors.Join(fmt.Errorf("closing temp file: %w", err), removeErr)
@@ -494,9 +523,9 @@ func (bs *BlobStore) writeAtomically(hash string, writeFn func(*os.File) error) 
 	}
 
 	destPath := bs.blobPath(hash)
-	if err := os.MkdirAll(filepath.Dir(destPath), 0o750); err != nil {
-		removeErr := cleanupTempFile(tmpPath)
-		return errors.Join(fmt.Errorf("creating prefix dir: %w", err), removeErr)
+	made, err := bs.mkPrefixDir(destPath)
+	if err != nil {
+		return errors.Join(err, cleanupTempFile(tmpPath))
 	}
 
 	var size int64
@@ -515,7 +544,48 @@ func (bs *BlobStore) writeAtomically(hash string, writeFn func(*os.File) error) 
 		return errors.Join(fmt.Errorf("renaming blob: %w", err), removeErr)
 	}
 	bs.noteAdded(size)
+	return bs.syncPlaced(destPath, made)
+}
 
+// willCompress reports whether a blob of this raw size is a candidate for
+// compression on write.
+func (bs *BlobStore) willCompress(size int64) bool {
+	return bs.compress.Load() && size >= minCompressSize && size <= maxCompressSize
+}
+
+// mkPrefixDir creates the prefix directories for destPath and returns the
+// directories that did not exist before, outermost first, so syncPlaced can
+// make their entries durable too.
+func (bs *BlobStore) mkPrefixDir(destPath string) ([]string, error) {
+	dir := filepath.Dir(destPath)
+	var made []string
+	for d := dir; d != bs.blobDir && len(d) > len(bs.blobDir); d = filepath.Dir(d) {
+		if _, err := os.Stat(d); err == nil {
+			break
+		}
+		made = append([]string{d}, made...)
+	}
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		return nil, fmt.Errorf("creating prefix dir: %w", err)
+	}
+	return made, nil
+}
+
+// syncPlaced flushes the directory entry of a blob just renamed to destPath,
+// and the entries of any prefix directory created for it, so the blob is not
+// reported stored before its name is durable. A dedup hit on a blob written
+// before this was added is not re-synced. When it fails the blob stays in
+// place and counted: it is content-addressed, so a retried write finds it,
+// and an unreferenced one is reclaimed by the orphan GC.
+func (bs *BlobStore) syncPlaced(destPath string, made []string) error {
+	if err := bs.syncDir(filepath.Dir(destPath)); err != nil {
+		return fmt.Errorf("syncing blob directory: %w", err)
+	}
+	for _, d := range made {
+		if err := bs.syncDir(filepath.Dir(d)); err != nil {
+			return fmt.Errorf("syncing blob directory: %w", err)
+		}
+	}
 	return nil
 }
 
@@ -529,4 +599,36 @@ func cleanupTempFile(path string) error {
 func sha256Hex(data []byte) string {
 	h := sha256.Sum256(data)
 	return hex.EncodeToString(h[:])
+}
+
+// SetDurable chooses whether each blob write flushes its file and directory
+// (the default). Only the offline bulk loader turns it off; the server never
+// does.
+func (bs *BlobStore) SetDurable(on bool) { bs.unsynced.Store(!on) }
+
+func (bs *BlobStore) syncFile(f *os.File) error {
+	if bs.unsynced.Load() {
+		return nil
+	}
+	return fsx.SyncFile(f)
+}
+
+func (bs *BlobStore) syncDir(dir string) error {
+	if bs.unsynced.Load() {
+		return nil
+	}
+	return fsx.SyncDir(dir)
+}
+
+// syncPath flushes the file at path.
+func syncPath(path string) error {
+	f, err := os.OpenFile(path, os.O_RDWR, 0) // #nosec G304 -- a temp file this store created
+	if err != nil {
+		return err
+	}
+	if err := fsx.SyncFile(f); err != nil {
+		_ = f.Close()
+		return err
+	}
+	return f.Close()
 }
