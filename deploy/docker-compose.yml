@@ -18,7 +18,7 @@ services:
   bongo:
     # A version tag publishes this image through .github/workflows/publish-image.yml.
     # Each release bumps the pin below and TestComposeImageTag together.
-    image: ghcr.io/bongo-project/bongo:0.19.2
+    image: ghcr.io/bongo-project/bongo:0.20.0
     container_name: bongo
     restart: unless-stopped
     # Shutdown waits up to 30s for a message in delivery before it closes Raft
