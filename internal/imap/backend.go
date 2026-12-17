@@ -76,6 +76,10 @@ type session struct {
 	// share is what SETACL needs to resolve an identifier and write a grant.
 	share shareDeps
 
+	// spam trains the user's Bayes filter from client spam reports; nil
+	// means reports train nothing.
+	spam spamReporter
+
 	userID string
 	// epoch is the account's credential fingerprint recorded at LOGIN; a
 	// mismatch later means the password was reset.
@@ -1976,6 +1980,9 @@ func (s *session) Store(w *imapserver.FetchWriter, numSet imap.NumSet, flags *im
 	}
 
 	var updatedUIDs []uint32
+	var reports []spamReport
+	reportSpamDir, reportsSpam := keywordSpamDirection(flags.Op, keywords)
+	reportsSpam = reportsSpam && s.ownsTransfer(owner, owner)
 	for seqNum, msg := range msgs {
 		seqNum := uint32(seqNum + 1)
 		uid := imap.UID(msg.Uid)
@@ -2014,6 +2021,9 @@ func (s *session) Store(w *imapserver.FetchWriter, numSet imap.NumSet, flags *im
 			if err := s.applyKeywords(owner, name, msg.MailGuid, msg.Uid, flags.Op, keywords); err != nil {
 				s.logger.Warn("imap: keyword update failed", "guid", msg.MailGuid, "error", err)
 				// Non-fatal: continue with other messages and standard flags.
+			} else if reportsSpam {
+				// $Junk and $NotJunk are reports only once they are stored.
+				reports = append(reports, keywordReport(name, msg.MailGuid, reportSpamDir))
 			}
 		}
 
@@ -2037,6 +2047,7 @@ func (s *session) Store(w *imapserver.FetchWriter, numSet imap.NumSet, flags *im
 		s.logger.Info("imap: flags updated", "mailbox", s.selectedMailbox, "user", s.userID, "op", flags.Op, "count", len(updatedUIDs))
 	}
 
+	s.reportSpam(reports)
 	return nil
 }
 
@@ -2187,6 +2198,15 @@ func (s *session) Copy(numSet imap.NumSet, dest string) (*imap.CopyData, error) 
 	var srcUIDs, dstUIDs imap.UIDSet
 	var copyCount int
 
+	// A copy into or out of Junk is a spam report, made on the COPY itself:
+	// the STORE \Deleted and EXPUNGE that complete a client's "move" may never
+	// come, and EXPUNGE does not know where a message went. The copy keeps the
+	// MailGuid, so a later MOVE or $Junk flag of the same message finds the
+	// Bayes marker already set and trains nothing twice.
+	var reports []spamReport
+	spamDir, isReport := s.transferSpamDirection(srcName, srcOwner, dst.name, dst.owner)
+	defer func() { s.reportSpam(reports) }()
+
 	for seqNum, msg := range msgs {
 		seqNum := uint32(seqNum + 1)
 		uid := imap.UID(msg.Uid)
@@ -2201,6 +2221,9 @@ func (s *session) Copy(numSet imap.NumSet, dest string) (*imap.CopyData, error) 
 
 		srcUIDs.AddNum(uid)
 		copyCount++
+		if isReport {
+			reports = append(reports, spamReport{guid: msg.MailGuid, spam: spamDir})
+		}
 
 		// Get the UID assigned in the dest mailbox.
 		dstMeta, _ := s.mailboxes.GetMailbox(dst.owner, dst.name)
@@ -2264,6 +2287,15 @@ func (s *session) Move(w *imapserver.MoveWriter, numSet imap.NumSet, dest string
 	var expungeSeqNums []uint32
 	var movedUIDs []uint32
 
+	// Moves within the user's own account into or out of Junk are spam
+	// reports; a cross-owner transfer (the branch below) never is.
+	var reports []spamReport
+	spamDir, isReport := s.transferSpamDirection(srcName, srcOwner, dst.name, dst.owner)
+	// Deferred so it runs after the untagged response data is written (still
+	// before the tagged OK), and also when a later write fails, because the
+	// messages have moved either way.
+	defer func() { s.reportSpam(reports) }()
+
 	if dst.owner != srcOwner {
 		var err error
 		srcUIDs, dstUIDs, expungeSeqNums, err = s.transferAcrossOwners(srcOwner, srcName, msgs, numSet, dst, true)
@@ -2297,6 +2329,9 @@ func (s *session) Move(w *imapserver.MoveWriter, numSet imap.NumSet, dest string
 		}
 		expungeSeqNums = append(expungeSeqNums, seqNum)
 		movedUIDs = append(movedUIDs, msg.Uid)
+		if isReport {
+			reports = append(reports, spamReport{guid: msg.MailGuid, spam: spamDir})
+		}
 	}
 
 	dstMeta, _ := s.mailboxes.GetMailbox(dst.owner, dst.name)

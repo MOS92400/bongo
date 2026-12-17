@@ -62,6 +62,10 @@ type Server struct {
 	// share is what SETACL resolves and writes with, read the same way.
 	share atomic.Pointer[shareDeps]
 
+	// spam turns a client's spam report into Bayes training, read the same
+	// way. Nil means client reports train nothing.
+	spam atomic.Pointer[spamReporter]
+
 	// newSession is the factory handed to go-imap; kept so tests can build a
 	// session exactly as an accepted connection would.
 	newSession func(*imapserver.Conn) (imapserver.Session, *imapserver.GreetingData, error)
@@ -125,7 +129,12 @@ func NewServer(
 		if p := s.share.Load(); p != nil {
 			sd = *p
 		}
+		var sr spamReporter
+		if p := s.spam.Load(); p != nil {
+			sr = *p
+		}
 		sess := &session{
+			spam:        sr,
 			share:       sd,
 			namespaces:  ns,
 			acl:         s.acl.Load(),
@@ -206,6 +215,19 @@ func (s *Server) SetStorageGate(g storageGate) {
 // SetQuotaChecker it applies to sessions created afterwards.
 func (s *Server) SetACLStore(a *store.ACLStore) {
 	s.acl.Store(a)
+}
+
+// SetSpamReporter installs the reporter that trains the Bayes filter from a
+// client's spam reports (a move into or out of Junk, $Junk and $NotJunk). It
+// should be the instance the web handlers use, so both share one budget. Nil
+// disables training. Like SetQuotaChecker it applies to sessions created
+// afterwards.
+func (s *Server) SetSpamReporter(r spamReporter) {
+	if r == nil {
+		s.spam.Store(nil)
+		return
+	}
+	s.spam.Store(&r)
 }
 
 // SetNamespacePrefixes sets the NAMESPACE prefixes for other users' and shared

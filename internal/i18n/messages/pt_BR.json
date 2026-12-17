@@ -1380,6 +1380,8 @@
   "mail.moveToFolder": "Mover para a pasta",
   "mail.noMessages": "Nenhuma mensagem",
   "mail.notSpam": "Não é spam",
+  "mail.spamButton": "Spam",
+  "mail.notSpamButton": "Não é spam",
   "mail.open": "Abrir",
   "mail.print": "Imprimir",
   "mail.quickReplyContinue": "Continuar resposta",

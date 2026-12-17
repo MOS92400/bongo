@@ -481,26 +481,36 @@ advertises the Junk folder (`internal/imap/backend.go`). Most users report
 spam from a mail client, so most reports are lost.
 
 **Acceptance Criteria:**
-- [ ] An IMAP MOVE, or COPY then expunge, of a message into the user's Junk
+- [x] An IMAP MOVE, or COPY then expunge, of a message into the user's Junk
       folder trains it as spam; out of Junk into any folder other than Trash
       trains it as not spam. Setting `$Junk` or `$NotJunk` with STORE does
       the same.
-- [ ] Training goes through the same single Bayes command as the web path,
+- [x] Training goes through the same single Bayes command as the web path,
       under the same per-user rate limit, and a message is trained at most
       once per direction: a client that both moves and flags it, or a web
       action followed by a client action, does not count it twice.
-- [ ] A shared folder, or a message the user cannot read, is never trained
+- [x] A shared folder, or a message the user cannot read, is never trained
       into anyone's filter; training is always the acting user's own.
-- [ ] Optional, off by default: with rspamd configured, the same reports are
+- [x] Optional, off by default: with rspamd configured, the same reports are
       sent to its learn endpoints. A failure there is logged and does not
       fail the IMAP command.
-- [ ] The open message in the web UI has a "Spam" button in its toolbar
+- [x] The open message in the web UI has a "Spam" button in its toolbar
       ("Not spam" when the message is in Junk), using the existing
       `POST /mail/{mailbox}/{uid}/spam` and `/not-spam` routes. Today the
       action is only in the list's right-click menu and the bulk toolbar.
-- [ ] Tests for each path (move, copy and expunge, flags, rate limit,
+- [x] Tests for each path (move, copy and expunge, flags, rate limit,
       double report, shared folder, the message toolbar button), and
       `docs/` says how to report spam from a mail client and the web.
+
+**Status (2026-12-16, 57.7):** done. One `antispam.Reporter` and one limiter
+serve the web and IMAP; the FSM's per-message marker gives at-most-once per
+direction, checked before a token is spent. COPY into Junk trains on the copy
+(the later expunge may never come). `$NotJunk` outside Junk trains only a
+message currently trained as spam: Thunderbird and Apple Mail set it on
+ordinary incoming mail. Shared folders and cross-owner transfers never train.
+rspamd learning is off by default (`antispam.rspamd.learn_*`, file only,
+bounded async queue). The open message has a Spam / Not spam toolbar button.
+Docs: `docs/reporting-spam.md`.
 
 ### Phase A: Account administration
 
@@ -858,6 +868,13 @@ Not planned:
   not detected: the start skips the rebuild and the web lists and search come
   back empty. The runbook says to delete the marker; the start could check
   that `metadata/` and `search/` exist.
+- (US-R4) IMAP training runs before the tagged OK: a bulk MOVE into Junk does
+  up to 120 sequential Raft applies (5 s timeout each) before the client sees
+  OK. Train asynchronously with a bounded queue, or cap reports per command.
+- (US-R4) One bulk client action can spend the shared 120/hour budget, which
+  then silently skips web Spam / Not spam training for the hour (documented).
+- (US-R4) The toolbar Spam button on a virtual mailbox (starred) is tested in
+  the template only, not through the handler's resolution to the real folder.
 - (US-R2) The node restore test proves password hashes travel (IMAP login),
   not app passwords or TOTP secrets.
 - (US-R1) A store error in the recipient resolver or a preferences read

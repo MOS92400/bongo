@@ -620,6 +620,15 @@ antispam {
     #                           # and backups. Set through the web admin it is stored
     #                           # in Pebble and in backups; it is write-only only in
     #                           # the UI. See docs/admin-settings.md.
+    # Optional: also teach rspamd from spam reports (the Spam and Not spam
+    # buttons, a mail client moving mail into or out of Junk, $Junk and
+    # $NotJunk). Off by default. This talks to rspamd's CONTROLLER worker, a
+    # different port and password from the scanner above. Not editable in the
+    # web admin. An older bongo refuses these keys: upgrade every node first.
+    # See docs/reporting-spam.md.
+    # learn_enabled  = false
+    # learn_url      = "http://localhost:11334"
+    # learn_password = "..."    # rspamd controller password; never logged.
   }
 
   # Offload scoring to an external SpamAssassin (spamd) instance via the

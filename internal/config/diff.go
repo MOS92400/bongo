@@ -114,6 +114,7 @@ var restartKeys = []string{
 	"web.https_redirect", "web.http_redirect_port", "web.plain_http", "web.behind_tls_proxy", "web.client_ca", "web.source_url",
 	"antispam.builtin.enabled",
 	"antispam.rspamd.enabled", "antispam.rspamd.url", "antispam.rspamd.timeout", "antispam.rspamd.password",
+	"antispam.rspamd.learn_enabled", "antispam.rspamd.learn_url", "antispam.rspamd.learn_password",
 	"antispam.spamassassin.enabled", "antispam.spamassassin.host", "antispam.spamassassin.port",
 	"antispam.spamassassin.timeout", "antispam.spamassassin.threshold",
 	"antispam.dnsbl.enabled", "antispam.dnsbl.timeout", "antispam.dnsbl.cache_ttl",
@@ -147,6 +148,7 @@ var secretKeys = []string{
 	"fetch.credentials_key",
 	"fetch.previous_credentials_keys",
 	"antispam.rspamd.password",
+	"antispam.rspamd.learn_password",
 	"auth.ldap.bind_password",
 }
 

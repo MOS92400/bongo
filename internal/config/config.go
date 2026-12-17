@@ -1069,6 +1069,30 @@ type RspamdConfig struct {
 	Timeout string `hcl:"timeout,optional" mapstructure:"timeout"`
 	// Password is sent as rspamd's Password header. A secret: never written to a log.
 	Password string `hcl:"password,optional" mapstructure:"password"`
+
+	// LearnEnabled sends spam reports from mail clients and the web UI to
+	// rspamd's controller (/learnspam, /learnham) as well as training the
+	// local Bayes filter. Off by default. The controller is a different
+	// rspamd worker from the one URL names (default port 11334, not 11333).
+	// File only: the web settings do not edit it.
+	LearnEnabled bool `hcl:"learn_enabled,optional" mapstructure:"learn_enabled"`
+	// LearnURL is the rspamd controller worker. Defaults to
+	// http://localhost:11334.
+	LearnURL string `hcl:"learn_url,optional" mapstructure:"learn_url"`
+	// LearnPassword is the controller password, sent as the Password header.
+	// A secret: never written to a log.
+	LearnPassword string `hcl:"learn_password,optional" mapstructure:"learn_password"`
+}
+
+// defaultRspamdLearnURL is rspamd's stock controller worker endpoint.
+const defaultRspamdLearnURL = "http://localhost:11334"
+
+// RspamdLearnURL returns the configured controller endpoint, or the default.
+func (r RspamdConfig) RspamdLearnURL() string {
+	if r.LearnURL == "" {
+		return defaultRspamdLearnURL
+	}
+	return strings.TrimRight(r.LearnURL, "/")
 }
 
 // defaultRspamdTimeout mirrors the unexported default in
@@ -1097,6 +1121,15 @@ func (r RspamdConfig) validate() error {
 	}
 	if len(r.Password) > 256 || strings.ContainsFunc(r.Password, func(c rune) bool { return c < ' ' || c == 0x7f }) {
 		return fmt.Errorf("antispam.rspamd.password: must be at most 256 characters with no control characters")
+	}
+	if len(r.LearnPassword) > 256 || strings.ContainsFunc(r.LearnPassword, func(c rune) bool { return c < ' ' || c == 0x7f }) {
+		return fmt.Errorf("antispam.rspamd.learn_password: must be at most 256 characters with no control characters")
+	}
+	if r.LearnURL != "" {
+		u, err := url.Parse(r.LearnURL)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil {
+			return fmt.Errorf("antispam.rspamd.learn_url: must be an http or https URL with a host and no user info")
+		}
 	}
 	return nil
 }

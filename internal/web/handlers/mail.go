@@ -28,7 +28,6 @@ import (
 	"github.com/bongo-project/bongo/internal/antispam"
 	"github.com/bongo-project/bongo/internal/i18n"
 	"github.com/bongo-project/bongo/internal/imip"
-	internalmail "github.com/bongo-project/bongo/internal/mail"
 	"github.com/bongo-project/bongo/internal/mimesafe"
 	"github.com/bongo-project/bongo/internal/smime"
 	"github.com/bongo-project/bongo/internal/store"
@@ -100,17 +99,16 @@ func (h *MailHandler) ensureArchive(userID string) error {
 type MailHandler struct {
 	// namespaces are the IMAP namespace prefixes; the zero value means the
 	// defaults. A folder the web UI creates may not take either name.
-	namespaces   store.IMAPNamespaces
-	pebble       *store.PebbleStore
-	blobs        *store.BlobStore
-	mailboxes    *store.MailboxStore
-	threads      *store.ThreadStore
-	applier      store.RaftApplier
-	prefs        *store.PreferenceStore
-	contacts     *store.ContactStore
-	bayes        *antispam.BayesFilter
-	trainLimiter *internalmail.RateLimiter
-	sanitizer    *bluemonday.Policy
+	namespaces store.IMAPNamespaces
+	pebble     *store.PebbleStore
+	blobs      *store.BlobStore
+	mailboxes  *store.MailboxStore
+	threads    *store.ThreadStore
+	applier    store.RaftApplier
+	prefs      *store.PreferenceStore
+	contacts   *store.ContactStore
+	spam       *antispam.Reporter
+	sanitizer  *bluemonday.Policy
 	// smimeVerify checks the S/MIME signature of a message being shown. nil
 	// shows no badge; NewMailHandler sets the real verifier.
 	smimeVerify func(ctx context.Context, raw []byte, from string, at time.Time) smime.Result
@@ -193,15 +191,11 @@ func (h *MailHandler) SetContacts(contacts *store.ContactStore) {
 	h.contacts = contacts
 }
 
-// SetTrainLimiter sets the per-user limit on Bayes training actions. Nil
-// disables the limit.
-func (h *MailHandler) SetTrainLimiter(rl *internalmail.RateLimiter) {
-	h.trainLimiter = rl
-}
-
-// SetBayes sets the Bayesian filter for spam training.
-func (h *MailHandler) SetBayes(bayes *antispam.BayesFilter) {
-	h.bayes = bayes
+// SetSpamReporter sets the reporter that trains the Bayes filter from the
+// Spam and Not spam actions. It is shared with the IMAP server, so both paths
+// draw on one per-user budget. Nil disables training.
+func (h *MailHandler) SetSpamReporter(r *antispam.Reporter) {
+	h.spam = r
 }
 
 // SetMetadata sets the metadata manager for SQLite tag index updates.
@@ -2806,14 +2800,16 @@ func (h *MailHandler) setSpamStatus(w http.ResponseWriter, r *http.Request, isSp
 	// carries its new score; the request fails so the user can retry, and the
 	// retry skips the move (realMailbox == target) and applies training once,
 	// because training is a single idempotent command.
-	if h.bayes != nil {
-		if h.trainLimiter != nil && !h.trainLimiter.Allow(userID) {
-			h.logger.Warn("web: bayes training rate limit reached, skipping training", "user", userID, "mailbox", mailbox, "uid", uid)
-			flash = append(flash, flashTrainingSkipped)
-		} else if err := h.trainBayes(userID, msg.MailGuid, isSpam); err != nil {
+	if h.spam != nil {
+		out, err := h.spam.Report(r.Context(), userID, msg.MailGuid, isSpam)
+		switch {
+		case err != nil:
 			h.logger.Error("web: bayes training failed", "user", userID, "guid", msg.MailGuid, "spam", isSpam, "error", err)
 			http.Error(w, "Training failed", http.StatusInternalServerError)
 			return
+		case out == antispam.OutcomeRateLimited:
+			h.logger.Warn("web: bayes training rate limit reached, skipping training", "user", userID, "mailbox", mailbox, "uid", uid)
+			flash = append(flash, flashTrainingSkipped)
 		}
 	}
 
@@ -2821,31 +2817,4 @@ func (h *MailHandler) setSpamStatus(w http.ResponseWriter, r *http.Request, isSp
 
 	w.Header().Set("HX-Redirect", mailboxRedirect(mailbox, flash...))
 	w.WriteHeader(http.StatusOK)
-}
-
-// trainBayes extracts text from a message and trains the Bayes filter with a
-// single Raft command. Every failure is returned: training that silently did
-// nothing would leave the filter diverging from what the user was told.
-func (h *MailHandler) trainBayes(userID, guid string, isSpam bool) error {
-	meta := h.loadMailMeta(userID, guid)
-	if meta == nil || meta.RawMessage == nil {
-		return fmt.Errorf("mail metadata for %s not found", guid)
-	}
-
-	rawMsg, err := store.RawMessageBytes(h.blobs, meta)
-	if err != nil {
-		return fmt.Errorf("reading message body: %w", err)
-	}
-
-	env, _, err := mimesafe.ReadEnvelope(rawMsg)
-	if err != nil {
-		return fmt.Errorf("parsing message: %w", err)
-	}
-
-	// Tokenize bounds the subject, body and token count itself.
-	tokens := antispam.Tokenize(env.GetHeader("Subject"), env.Text)
-	if err := h.bayes.Train(userID, guid, tokens, isSpam); err != nil {
-		return fmt.Errorf("training: %w", err)
-	}
-	return nil
 }

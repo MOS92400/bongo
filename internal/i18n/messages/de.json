@@ -80,6 +80,8 @@
   "mail.unflag": "Markierung entfernen",
   "mail.markAsSpam": "Als Spam markieren",
   "mail.notSpam": "Kein Spam",
+  "mail.spamButton": "Spam",
+  "mail.notSpamButton": "Kein Spam",
   "mail.open": "Öffnen",
   "mail.compose": "Verfassen",
   "mail.refresh": "Aktualisieren",

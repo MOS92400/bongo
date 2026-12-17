@@ -149,6 +149,12 @@ func TestRspamdConfigValidate(t *testing.T) {
 		{"timeout garbage", RspamdConfig{Timeout: "soon"}, false},
 		{"password", RspamdConfig{Password: "s3cret"}, true},
 		{"password with newline", RspamdConfig{Password: "a\nX-Injected: 1"}, false},
+		{"learn url", RspamdConfig{LearnURL: "http://rspamd:11334"}, true},
+		{"learn url scheme", RspamdConfig{LearnURL: "ftp://rspamd"}, false},
+		{"learn url no host", RspamdConfig{LearnURL: "http://"}, false},
+		{"learn url user info", RspamdConfig{LearnURL: "http://u:p@rspamd:11334"}, false},
+		{"learn password", RspamdConfig{LearnPassword: "s3cret"}, true},
+		{"learn password with newline", RspamdConfig{LearnPassword: "a\nX-Injected: 1"}, false},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -159,7 +165,24 @@ func TestRspamdConfigValidate(t *testing.T) {
 			if err != nil && tc.r.Password != "" && containsAny(err.Error(), tc.r.Password) {
 				t.Errorf("error echoes the password: %v", err)
 			}
+			if err != nil && tc.r.LearnPassword != "" && containsAny(err.Error(), tc.r.LearnPassword) {
+				t.Errorf("error echoes the learn password: %v", err)
+			}
 		})
+	}
+}
+
+func TestRspamdLearnDefaults(t *testing.T) {
+	var r RspamdConfig
+	if r.LearnEnabled {
+		t.Error("learning must be off by default")
+	}
+	if got := r.RspamdLearnURL(); got != "http://localhost:11334" {
+		t.Errorf("default learn url = %q", got)
+	}
+	r.LearnURL = "http://rspamd:11334/"
+	if got := r.RspamdLearnURL(); got != "http://rspamd:11334" {
+		t.Errorf("learn url = %q, want the trailing slash trimmed", got)
 	}
 }
 
