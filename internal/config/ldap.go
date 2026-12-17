@@ -30,7 +30,9 @@ type LDAPConfig struct {
 	CAFile string `hcl:"ca_file,optional" mapstructure:"ca_file"`
 	// BindDN and BindPassword are the service account that searches for users.
 	// BONGO_AUTH_LDAP_BIND_PASSWORD overrides the password.
-	BindDN       string `hcl:"bind_dn,optional" mapstructure:"bind_dn"`
+	BindDN string `hcl:"bind_dn,optional" mapstructure:"bind_dn"`
+	// BindPassword is the password of bind_dn. A secret: never logged.
+	// BONGO_AUTH_LDAP_BIND_PASSWORD overrides it.
 	BindPassword string `hcl:"bind_password,optional" mapstructure:"bind_password"`
 	// UserBase is the subtree searched for users.
 	UserBase string `hcl:"user_base,optional" mapstructure:"user_base"`
@@ -38,17 +40,23 @@ type LDAPConfig struct {
 	// excludes is a disabled user.
 	UserFilter string `hcl:"user_filter,optional" mapstructure:"user_filter"`
 	// MailAttribute holds the login address; DisplayNameAttribute the name.
-	MailAttribute        string `hcl:"mail_attribute,optional" mapstructure:"mail_attribute"`
+	MailAttribute string `hcl:"mail_attribute,optional" mapstructure:"mail_attribute"`
+	// DisplayNameAttribute is the attribute read for a user's display name. Empty
+	// means displayName.
 	DisplayNameAttribute string `hcl:"display_name_attribute,optional" mapstructure:"display_name_attribute"`
 	// AdminGroup is the DN of a group whose members are Bongo administrators.
 	// Empty means the admin flag stays local.
-	AdminGroup           string `hcl:"admin_group,optional" mapstructure:"admin_group"`
+	AdminGroup string `hcl:"admin_group,optional" mapstructure:"admin_group"`
+	// GroupMemberAttribute is the group attribute that lists member DNs, read to
+	// decide admin_group membership. Empty means member.
 	GroupMemberAttribute string `hcl:"group_member_attribute,optional" mapstructure:"group_member_attribute"`
 	// AutoProvision creates the account on the first successful login, on a
 	// hosted domain only.
 	AutoProvision bool `hcl:"auto_provision,optional" mapstructure:"auto_provision"`
 	// ConnectTimeout and RequestTimeout are Go duration strings ("5s").
 	ConnectTimeout string `hcl:"connect_timeout,optional" mapstructure:"connect_timeout"`
+	// RequestTimeout bounds each bind or search, as a Go duration. Empty means
+	// 10s.
 	RequestTimeout string `hcl:"request_timeout,optional" mapstructure:"request_timeout"`
 }
 

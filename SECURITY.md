@@ -33,6 +33,7 @@ Reporters are credited by name when a fix ships, unless they ask otherwise.
 
 Bongo is pre-1.0. Only the most recent tagged release receives security fixes.
 Older tags remain in the repository for history and are not maintained.
+From 1.0 the support window is in [`docs/compatibility.md`](docs/compatibility.md).
 
 | Version | Supported |
 |---------|-----------|

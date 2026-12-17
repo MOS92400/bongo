@@ -205,7 +205,7 @@ Imported 2026-10-23 from the hardening PRD. Releases: v0.9.0 = Phases 19 and 20,
 
 PRD: [prd-load-test-v0.15.4.md](active/prd-load-test-v0.15.4.md).
 
-| ID | Task | Source | Status | Notes |
+| # | Task | PRD | Status | Notes |
 |----|------|--------|--------|-------|
 | 37.1 | US-001, FR-1, FR-2: `scripts/loadgen` with target and domain guards | [prd-load-test-v0.15.4.md](active/prd-load-test-v0.15.4.md) | DONE (2026-11-07) | Needs: none. `scripts/loadgen check`; Validate runs before every subcommand; production list built in (tydewhatmay.eu, example.com/.org); Password type redacts in fmt, json and slog. golangci excludes scripts/: run vet and gosec by hand |
 | 37.2 | US-002, FR-3: repeatable seed through the normal paths, with resume | [prd-load-test-v0.15.4.md](active/prd-load-test-v0.15.4.md) | DONE (2026-11-07) | Needs: 37.1. `loadgen seed`: users via signed POST /internal/user/create on the control listener (SSH tunnel; secret from LOADGEN_SESSION_SECRET or a 0600 file), mail over SMTP, write-ahead 0600 state file. Default folder mix INBOX only; other folders deferred to 37.5 (IMAP APPEND). Dedup share is large attachments only |
@@ -244,7 +244,7 @@ Imported 2026-11-26 from [prd-administration-v0.17.md](active/prd-administration
 
 ## Phase 44: Operations v0.17.0 (PRD Phase A) — 5 tasks completed 2026-11-27 (see [TASKS-archive.md](TASKS-archive.md)). PRD [active/prd-administration-v0.17.md](active/prd-administration-v0.17.md).
 
-| ID | Task | Source | Status | Notes |
+| # | Task | PRD | Status | Notes |
 |----|------|--------|--------|-------|
 | 44.6 | US-002 rework: `cmd/bongo-update` replaces the Cloudflare Worker (decision 16) | [prd-administration-v0.17.md](active/prd-administration-v0.17.md) | DONE (2026-11-27) | Size M. Needs: 44.4, 44.5. Plain `http.Handler` (no mux or middleware, ErrorLog discarded), pgx v5, DELETE...RETURNING rollup under a 5 minute timeout; per-day caps of 256 versions and 1M counted requests (over them: 200, not counted); pre-release builds need an explicit latest; Postgres CI job `update-service`. Security review REJECT (unbounded writes) then MINOR after the caps. Same `/v1/check` and `/releases/{v}` contract; latest version defaults to the binary's version; PostgreSQL (`seen`, `daily_counts`, hourly in-process rollup and 13-month retention); never reads the client address or headers, no access log; image published on tag; remove `deploy/update-worker`, its CI job and Makefile target; update release checklist and `docs/privacy.md`. Security review. Nomad job and proxy route are infra's |
 
@@ -254,13 +254,13 @@ Imported 2026-11-26 from [prd-administration-v0.17.md](active/prd-administration
 
 ## Phase 47: Translation v0.17.0 (PRD Phase G)
 
-| ID | Task | Source | Status | Notes |
+| # | Task | PRD | Status | Notes |
 |----|------|--------|--------|-------|
 | 47.1 | US-018: Brazilian Portuguese | [prd-administration-v0.17.md](active/prd-administration-v0.17.md) | DONE | Ships beta; native-speaker review pending (decision 7). Size M. Needs: every other v0.17.0 row (so pt_BR covers their strings). The four hard-coded locale lists become `i18n.AvailableLocales()`; `pt_BR.json` with every key under `TestI18nCoverage`; ships marked beta with a public issue asking for a native-speaker review (decision 7) |
 
 ## Phase 48: v0.17 verification gaps (see [verification.md](verification.md))
 
-| ID | Task | Source | Status | Notes |
+| # | Task | PRD | Status | Notes |
 |----|------|--------|--------|-------|
 | 48.1 | Tests for the disclaimer skip metric and the greylisting sweep interval | [verification.md](verification.md) | DONE | Tests only: `TestSubmissionDisclaimerSkipMetric` and `TestSubmissionDisclaimerAppliedIsNotCountedAsSkipped` (SMTP submission path), `TestGreylistSweepIntervalIsOneHour`, `TestRunSweepRemovesExpiredKeepsLive`; each proved failing by overlay. Size S. US-007: a test that fails when the `bongo_disclaimer_skipped_total{reason}` increment is removed (signed, pkcs7-mime and encrypted each counted once, a plain message not counted). US-005: a test pinning the hourly sweep of expired greylisting entries |
 | 48.2 | Executable tests for the Settings → Folders search | [verification.md](verification.md) | DONE | `TestFolderTreeBrowser` drives the real CSP-build component in headless Chrome over httptest with the real CSP and skips without a browser (CI); `scripts/ui-test` folders phase. Size S. US-023: run the real `folderTree` component in a browser (go-rod is already a dependency; `scripts/ui-test` is the harness): case-insensitive match, ancestors of a match stay visible and expand, the no-match message, and the expanded state restored after clearing. A Go test that drives it skips cleanly when no browser is available |
@@ -268,7 +268,7 @@ Imported 2026-11-26 from [prd-administration-v0.17.md](active/prd-administration
 
 ## Phase 49: Backup and export v0.18.0 (PRD Phase D)
 
-| ID | Task | Source | Status | Notes |
+| # | Task | PRD | Status | Notes |
 |----|------|--------|--------|-------|
 | 49.1 | US-012: Export a whole account | [prd-administration-v0.17.md](active/prd-administration-v0.17.md) | DONE | `internal/export`: ZIP of one mboxrd file per own mailbox, contacts.vcf, one ICS per calendar and manifest.json (SHA-256 per file), built in the background to `{data_dir}/exports/{user}/` (.part, fsync, rename; 0600 in 0700 dirs). Node-local state, no Raft key; one build per account, one a day per (account, requester), two per node, low disk checked at start and during the build. Admin exports go to the requesting admin only; every refusal one 404. Hourly sweep and removal on account deletion (tombstone closes the start/delete race). `bongo-import mbox` now unescapes `>From ` lines; CRLF messages round-trip byte for byte. Review and security MINOR, all fixed. Size M. `/settings/export`: ZIP with one mbox per mailbox, the vCard export, one ICS per calendar and a JSON manifest; built in the background to a temporary file (never in memory), one at a time and one a day per user, offered for 24 hours, deleted after that and on account deletion. Admins can export a user of their domains; the link goes to the admin who started it only. Round-trip test through `bongo-import mbox`. Shared folders and shared books are not the user's own data and are left out (recorded in the manifest) |
 | 49.2 | US-013 part 1: per-user backup and backup search | [prd-administration-v0.17.md](active/prd-administration-v0.17.md) | DONE | `internal/backup`: `bongo backup user` and `bongo backup search` over the control listener. One Pebble snapshot per run (closed before blobs are copied); key file, manifest and content-addressed blobs under `{dir}/users/{id}/` and `{dir}/blobs/`, blobs first, incremental by size-checked presence. Strips app passwords, device links, fetch credentials and calendar publish tokens and feed URL paths. Directory validated (outside data, Raft and WAL dirs, not group or world writable, owned by the server uid, no symlink swap); temp files O_EXCL; low disk refused and checked between blobs. Search streams with a bounded heap. Review and security MINOR, all fixed. Restore is 49.3. Size L. Needs: 49.1 (mbox writer). `bongo backup user {address} --to {dir}` and `bongo backup search` through the control listener (the PRD says `bongo-go`; the binary is `bongo`). Pebble read from a checkpoint so the account stays online. Content: the user's `/user/{id}/` keys, address records, grants given and held, group memberships, and the referenced blobs as content-addressed files, written blobs first, key file last; a blob already in the backup directory is not copied again (incremental). Files 0600. The backup format must not depend on the on-disk layout (1.0 PRD US-S6 changes it). Security review |
@@ -276,7 +276,7 @@ Imported 2026-11-26 from [prd-administration-v0.17.md](active/prd-administration
 
 ## Phase 50: Directory v0.18.0 (PRD Phase E)
 
-| ID | Task | Source | Status | Notes |
+| # | Task | PRD | Status | Notes |
 |----|------|--------|--------|-------|
 | 50.1 | US-014: LDAP authentication and directory | [prd-administration-v0.17.md](active/prd-administration-v0.17.md) | DONE | `internal/ldapauth` (go-ldap v3.4.13) and the directory chain inside `auth.LocalAuth`; `auth.ldap` config (restart class, bind_password Secret); `UserProfile.auth_source` field 19. One deadline covers dial, StartTLS, binds and search; one bcrypt compare on every path; unknown users bind a fixed nonexistent DN; state cached 5 minutes; local accounts never touch the directory. Auto-provision on hosted, non-alias domains only, with default mailboxes. No password change or reset for directory accounts (rechecked inside the lock). Review and security MINOR, all fixed (StartTLS handshake deadline among them). Size L. `auth.ldap` block (`ldaps://`, or `ldap://` with StartTLS required; bind DN and password; user base and filter; mail and display-name mapping; optional `admin_group`; `auto_provision` default false; timeouts). `UserProfile.auth_source` is field 19 (highest today is 18). Bind as the user's DN; local accounts unchanged and a local admin keeps working with the directory down. Disabled or removed in LDAP fails within 5 minutes (cached state). RFC 4515 escaping (test `*)(uid=*`), timing equalised as `LocalAuth`, no password change or reset for LDAP accounts, TOTP still works, bind password never logged. New dependency in `THIRD_PARTY_NOTICES.md`. Security review |
 | 50.2 | US-015: the directory as an address book (GAL and CardDAV) | [prd-administration-v0.17.md](active/prd-administration-v0.17.md) | DONE | LDAP entries in `/api/gal` (caller's domain, 10-minute per-node cache, 10 results, per-user rate limit with 429) and a read-only CardDAV "Directory" book in every home set (local users and directory entries, kinds shown, writes 403 after `path.Clean`). One hiding rule for both views (disabled account or disabled domain); fails closed on store errors. Review and security MINOR, all fixed. Size M. Needs: 50.1 for the LDAP source. `/api/gal` includes directory entries scoped to the caller's domain, cached 10 minutes, at most 10 results (also add the rate limiter `GET /api/gal` lacks, v0.17 PRD 8.2). A read-only CardDAV book "Directory" lists the domain's users and directory entries; PUT and DELETE answer 403; resource and shared accounts show their kind; a two-domain test proves no cross-domain entry |
@@ -284,7 +284,7 @@ Imported 2026-11-26 from [prd-administration-v0.17.md](active/prd-administration
 
 ## Phase 51: Certificates for users and S/MIME v0.18.0 (PRD Phase F)
 
-| ID | Task | Source | Status | Notes |
+| # | Task | PRD | Status | Notes |
 |----|------|--------|--------|-------|
 | 51.1 | US-016: verify S/MIME signatures in the web view | [prd-administration-v0.17.md](active/prd-administration-v0.17.md) | DONE | `internal/smime` (smallstep/pkcs7 v0.2.3): badge on own and shared message views, smime.p7s hidden. Security review rejected twice before passing: an RFC 2047 boundary read differently by enmime, and a signature part with children, let a genuine signature vouch for attacker content; a subject emailAddress escaped name constraints. Now: verdict bound to the displayed bytes (enmime boundary cross-check, digest of the first part, tree check), base64 signature holding exactly one BER SEQUENCE (depth and element caps; Thunderbird indefinite-length BER accepted), SAN-only address match, validity judged when shown (the stored receive time is the sender's Date). Size M. `multipart/signed` with `application/pkcs7-signature`: "Signed by {subject}" when it verifies against the system trust store and the signer's address matches From, "Signature not valid" with the reason otherwise; opaque-signed or encrypted `application/pkcs7-mime` shows the "open it in a mail client" notice. Bounded (input size, chain length, 1 second), no network (no AIA, OCSP or CRL; the tooltip says revocation is not checked). Library and licence in `THIRD_PARTY_NOTICES.md`. Strings in all five locales. Security review |
 | 51.2 | US-017: client-certificate login for the web UI | [prd-administration-v0.17.md](active/prd-administration-v0.17.md) | DONE | `web.client_ca`: the web listener requests a client certificate; users register fingerprints (field 20) in Settings > Security after re-authentication; certificate login is an explicit button, verified against `client_ca` only before any account lookup, still subject to 2FA; refused with `behind_tls_proxy`. Password change, admin password reset and admin 2FA reset clear registered certificates. Review and security MINOR, all fixed. Size M. `web.client_ca`: the web listener requests (does not require) a client certificate; a user registers a fingerprint in `/settings/security` (profile field 20, or a separate key if a list is needed); a registered, valid, unexpired certificate from that CA logs in without a password, still subject to 2FA; any other certificate falls back to the password form with no distinguishable response; `behind_tls_proxy = true` refuses the key in `Config.Validate` and proxy certificate headers are never trusted. Interaction with ACME (`acmecert.TLSConfig`) and the cert holder to be checked. Security review |
@@ -292,7 +292,7 @@ Imported 2026-11-26 from [prd-administration-v0.17.md](active/prd-administration
 
 ## Phase 52: v0.18 verification gaps
 
-| ID | Task | Source | Status | Notes |
+| # | Task | PRD | Status | Notes |
 |----|------|--------|--------|-------|
 | 52.1 | Account export of an account with an empty calendar | [verification.md](verification.md) | DONE | `ExportCalendarICS` writes an empty VCALENDAR itself (go-ical refuses one with no components). `TestExportCalendarICSEmpty` and `TestExportAccountWithEmptyDefaultCalendars` fail before and pass after. Decisions 19 and 20 record the US-014 timing and the new expunge-by-UID command; the LDAP admin-flag write race is in PRD 8.2 |
 | 52.2 | LDAP admin-group sync as a conditional command | [verification.md](verification.md) | DONE | `/__profile_admin__/{user}` sets only `is_admin` against the profile as it stands in the log; nothing when the profile is absent or the flag already matches. Replaces the read-and-PUT from the login path, which reverted concurrent profile writes and could resurrect a deleted profile. Race tests with a forced overlap fail on the old code (overlay). CLAUDE.md guardrail for mixed versions |
@@ -300,7 +300,7 @@ Imported 2026-11-26 from [prd-administration-v0.17.md](active/prd-administration
 
 ## Phase 53: Storage efficiency v0.19.0 (1.0 PRD Phase S)
 
-| ID | Task | Source | Status | Notes |
+| # | Task | PRD | Status | Notes |
 |----|------|--------|--------|-------|
 | 53.1 | US-S1: measure where the disk goes | [prd-1.0-criteria.md](active/prd-1.0-criteria.md) | DONE | `loadgen storage` and `make storage-report`: bulk-loads baseline, empty, single, small and large shapes into scratch data dirs and reports per component (open, closed, compacted), fixed cost per account, first-message cost, Pebble key breakdown, Raft log from a replay, blob overhead with a flate/zstd estimate, and a Bleve mapping comparison; JSON plus a summary. docs/storage.md: medium run on APFS (M3 Max): disk 7.9x raw mail (small accounts) and 6.3x (large), Bleve about 85%; empty account 0.74 KiB, first mail adds about 390 KiB; term vectors off cuts the index 79%, Store off as well leaves 0.09x; zstd saves 54% in blocks. Targets proposed for S2 to S6. Full scale not run (needs about 72 GiB free); ext4 full run and the Raft-log truncation note are PRD 8.2 follow-ups. klauspost/compress v1.20.2 is used by loadgen only |
 | 53.2 | US-S2: the search index stores no text it does not need | [prd-1.0-criteria.md](active/prd-1.0-criteria.md) | DONE | The per-user mapping stores no text (only contact display_name and email and event title stay stored), and no field keeps term vectors or doc values. Phrases become all-words matches (`withoutPhrases`) on web, IMAP, contact and event search (PRD decision 5). Tag changes re-index from the blob (`store.MailIndexContent`); `IndexMailPreservingBody` removed. Mapping version file `search/users-mapping-version` (2) forces one reset and rebuild on first start, which now also re-indexes contacts and events. Medium run on APFS: Bleve 0.071x (batched) and 0.107x (one at a time); disk 7.89x to 2.85x raw (small accounts) and 6.31x to 1.37x (large). Serving from the old index during the rebuild was not built (no users yet; docs/storage.md) |
@@ -311,7 +311,7 @@ Imported 2026-11-26 from [prd-administration-v0.17.md](active/prd-administration
 
 ## Phase 54: Performance v0.19.0 (1.0 PRD Phase P, part)
 
-| ID | Task | Source | Status | Notes |
+| # | Task | PRD | Status | Notes |
 |----|------|--------|--------|-------|
 | 54.1 | US-P1: a performance baseline that any change can be checked against | [prd-1.0-criteria.md](active/prd-1.0-criteria.md) | DONE | `loadgen bench` and `make bench` / `make bench-compare`: runs a local build (v0.17.0 and later accept its config) on a seeded store, RUNS times, and reports delivery rate with the index keeping up, search lag, IMAP and DAV latency (p50, p95, p99), fetch latency for 4 KiB and 1 MiB messages, startup, RSS, open files and the storage figures; `agreement.disagree` lists figures that differ by over 10% between runs and the command exits 5. `report-compare` flags figures over 10% worse, error rates included. v0.17.0 and main baselines recorded in docs/performance.md, but their runs did not agree (busy machine): PARTIAL on the agreement criterion until rerun, PRD 8.2 |
 | 54.2 | US-P4: startup and background work do not open every account | [prd-1.0-criteria.md](active/prd-1.0-criteria.md) | DONE | The caps already held (peak open never exceeded them); the defects were background walks flushing the hot set and eviction closing a database still in use ("sql: database is closed" at cap 2). Entries are pinned by reference count; `MetadataManager.Borrow` and `SearchManager.BorrowMail` serve the header and preview backfills and the mail rebuild without promoting. New `storage.max_open_search_indexes` (default 128, 1 to 4096, restart). `scripts/startupbench`; figures in docs/performance.md (peak descriptors about 40 at 1,500 and 10,000 accounts, down from up to 1,306). Follow-ups in PRD 8.2 |
@@ -324,7 +324,7 @@ US-P2, US-P3 and US-P5 are v0.20 (PRD decision 4).
 
 Source: [prd-web-search-fixes.md](done/prd-web-search-fixes.md). Read `docs/design/search.md` first (no phrases since 53.2: `withoutPhrases`).
 
-| ID | Task | Source | Status | Notes |
+| # | Task | PRD | Status | Notes |
 |----|------|--------|--------|-------|
 | 55.1 | US-002: every word must match | [prd-web-search-fixes.md](done/prd-web-search-fixes.md) | DONE | `requireEveryWord` and `mailSearchQuery` in `search_mapping.go`: top-level should clauses of the parsed query become must, after `withoutPhrases`; `-word` still excludes; stop words do not empty the result (`search_everyword_test.go`, fixtures A to D) |
 | 55.2 | US-001: an unparseable search falls back to plain words | [prd-web-search-fixes.md](done/prd-web-search-fixes.md) | DONE | Size S. Needs: 55.1. Fallback around `withoutPhrases`; `SearchHandler.Search` stops dropping the error (`search.error`, WARN without query text); `q=:::` is the empty page. An older node shows its no-results page for an unparseable query |
@@ -340,7 +340,7 @@ Not in scope (PRD section 5): `OR`, shared folders, raising the 200 cap, sorting
 
 Source: [prd-run-filter-on-existing-mail.md](done/prd-run-filter-on-existing-mail.md).
 
-| ID | Task | Source | Status | Notes |
+| # | Task | PRD | Status | Notes |
 |----|------|--------|--------|-------|
 | 56.1 | US-002 and US-004: one bounded evaluation loop | [prd-run-filter-on-existing-mail.md](done/prd-run-filter-on-existing-mail.md) | DONE | `runRule` in `internal/web/handlers/rules_run.go`: newest first, at most 5000 checked and 1000 changed, raw bytes through `rules.ParseMessage` (`Engine.Matches`, so disabled rules can run), unreadable blob counts as failed, preview writes nothing; `ruleRun` guard (one per user per node, 10 an hour) and `ruleRunContext` (five minutes). No route yet. Security review MINOR: 56.3 must call `ruleRun.acquire` and `ruleRunContext` before `runRule`; `ListMessagesPaged` loads the whole folder list before the 5000 cap |
 | 56.2 | US-003: action mapping for stored messages | [prd-run-filter-on-existing-mail.md](done/prd-run-filter-on-existing-mail.md) | DONE | Size M. Needs: 56.1. Move, copy (skip a message whose guid is already in the target; copy into the run folder refused), flag, mark read, tag (caps apply), delete to Trash (never expunge), forward never run (queue stays empty); move or delete applied last. Done in 56.2 (`rules_run_actions.go`). For 56.3: map `errRuleRunCopySelf` to 422 `rules.runCopySelf`, `errRuleRunTarget` to 422 `rules.errActionFolder`, and `plan.HasForward` to `rules.runNoForward` (keys already in all five locales). Follow-up, out of scope: `UpdateMessageTags` counts a tag as new when it is not on the message, which overcounts against the per-user cap (left unchanged). A copy into Trash next to a delete is dropped; an INBOX target in any case is INBOX; a run with failures logs one WARN `rules: run had failures` |
@@ -353,7 +353,7 @@ Not in scope (PRD section 5): all filters at once, several or shared folders, ru
 
 Source: [prd-1.0-criteria.md](active/prd-1.0-criteria.md). US-A1 first: the operator is locked out of an account.
 
-| ID | Task | Source | Status | Notes |
+| # | Task | PRD | Status | Notes |
 |----|------|--------|--------|-------|
 | 57.1 | US-A1: an admin can set a user's password and keep the one generated | [prd-1.0-criteria.md](active/prd-1.0-criteria.md) | DONE (2026-12-16) | `auth.ValidateNewPassword` for admin create, admin set and self-service change (flash for over 72 bytes); JSON API 400 over 72 bytes. Create form: autocomplete new-password, confirmation, username autocomplete off, refused form keeps its fields and the admin box. Reset card: generate or set (`mode`), one write helper (`storeResetPassword`: lock, re-read, session bump, certificates cleared). Generated password in a non-flash `.password-reveal` panel, copy button with copied state, select fallback. Advisor review MINOR; its points fixed before commit |
 | 57.2 | US-P3: logins do not collapse under a reconnect wave | [prd-1.0-criteria.md](active/prd-1.0-criteria.md) | DONE | 2026-12-16. Password-check and implicit-TLS handshake caps (`limits` block), login cache for IMAP/POP3/SMTP. The 25,000 step is not yet measured (operator, load-testing.md 7.4a) |
@@ -364,15 +364,4 @@ Source: [prd-1.0-criteria.md](active/prd-1.0-criteria.md). US-A1 first: the oper
 | 57.7 | US-R4: spam reports from mail clients train the filter | [prd-1.0-criteria.md](active/prd-1.0-criteria.md) | DONE | 2026-12-16. Shared `antispam.Reporter` and limiter for web and IMAP; MOVE/COPY into and out of Junk, `$Junk`, `$NotJunk` (correction-only outside Junk); shared folders never train; optional rspamd learn; toolbar Spam button; `docs/reporting-spam.md` |
 | 57.8 | US-R3: the open single-node follow-ups are closed or accepted | [prd-1.0-criteria.md](active/prd-1.0-criteria.md) | DONE | 2026-12-17. 87 items triaged (PRD 8.3): 14 fixed (panic recover, spool/blob fsync, recipient lookup retry, missing index dirs, GC shutdown, lazy SQLite, receive time, GAL disabled accounts, bulk logs, empty calendar export, docs, two flakes, soak raft_log), 17 already fixed, 36 accepted, 4 to 2.0, 17 for the operator |
 
-## Phase 58: v0.21.0, the 1.0 release candidate (1.0 PRD Phase C)
-
-Source: [prd-1.0-criteria.md](active/prd-1.0-criteria.md). Decided 2026-12-17: generated config reference, v0.17.0 built from its tag for the upgrade test, downgrade documented as unsupported, bongo-import for every client OS with Homebrew (US-C4).
-
-| ID | Task | Source | Status | Notes |
-|----|------|--------|--------|-------|
-| 58.1 | US-C1: the 1.x compatibility policy is written down | [prd-1.0-criteria.md](active/prd-1.0-criteria.md) | TODO | docs/compatibility.md: stable surfaces, what is not covered, upgrade path (v0.17.0 and later straight to 1.0, decision 9), previous-minor security window. Downgrade documented as unsupported (restore the pre-upgrade backup); lists the traps (compressed blobs, new config blocks) |
-| 58.2 | US-C3: generated config reference, every key complete | [prd-1.0-criteria.md](active/prd-1.0-criteria.md) | TODO | needs: 58.1. Generator from config struct doc comments, tags, defaults and diff classes writes docs/configuration.md; a test fails when it is stale or a key lacks comment, default, validation or diff class. Edge and agent keys marked experimental |
-| 58.3 | US-C3: deprecated keys and `bongo config check` | [prd-1.0-criteria.md](active/prd-1.0-criteria.md) | TODO | needs: 58.2. Deprecation table, WARN at startup, `bongo config check` validates a file without starting the server and reports deprecated keys |
-| 58.4 | US-C2: upgrades are tested | [prd-1.0-criteria.md](active/prd-1.0-criteria.md) | TODO | needs: 58.1. Build v0.17.0 from the tag in a temporary worktree, seed data and the condition each /system/migrations/* acts on, upgrade in place, check every protocol and every migration marker; reuse the node-restore checks; CI job |
-| 58.5 | US-C4: bongo-import on every client OS | [prd-1.0-criteria.md](active/prd-1.0-criteria.md) | TODO | Release binaries builds bongo-import for linux, darwin and windows on amd64 and arm64, in SHA256SUMS; docs/importing.md install section |
-| 58.6 | US-C4: Homebrew formula for bongo-import | [prd-1.0-criteria.md](active/prd-1.0-criteria.md) | TODO | needs: 58.5. Formula in bongo-project/homebrew-tap (macOS and Linux), generated by a script from SHA256SUMS with a test; release checklist step. Pushing to the tap is a manual step, no cross-repo token |
+## Phase 58: v0.21.0, the 1.0 release candidate (1.0 PRD Phase C) — 6 tasks completed 2026-12-17 (see [TASKS-archive.md](TASKS-archive.md))

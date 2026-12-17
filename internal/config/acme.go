@@ -21,9 +21,14 @@ const maxACMEDomains = 100
 // do not accept an acme block that would mean nothing there. The three file
 // fields mirror TLSConfig.
 type WebTLSConfig struct {
+	// CertFile is the path to the PEM certificate chain for the web listener.
+	// Cannot be combined with ACME.
 	CertFile string `hcl:"cert_file,optional" mapstructure:"cert_file"`
-	KeyFile  string `hcl:"key_file,optional" mapstructure:"key_file"`
-	CAFile   string `hcl:"ca_file,optional" mapstructure:"ca_file"`
+	// KeyFile is the path to the PEM private key for the web listener. Cannot be
+	// combined with ACME.
+	KeyFile string `hcl:"key_file,optional" mapstructure:"key_file"`
+	// CAFile is a PEM bundle of certificate authorities. Nothing reads it today.
+	CAFile string `hcl:"ca_file,optional" mapstructure:"ca_file"`
 	// ACME obtains the certificate from an ACME CA over TLS-ALPN-01. A
 	// pointer block so a config file without it still decodes; read it
 	// through ACMESettings.
@@ -34,6 +39,8 @@ type WebTLSConfig struct {
 // account key are replicated through Raft and included in backups, like DKIM
 // keys.
 type ACMEConfig struct {
+	// Enabled obtains and renews the certificate from an ACME CA for the listed
+	// domains. Only valid with role "server".
 	Enabled bool `hcl:"enabled,optional" mapstructure:"enabled"`
 	// Email is the optional account contact. Let's Encrypt no longer needs one.
 	Email string `hcl:"email,optional" mapstructure:"email"`

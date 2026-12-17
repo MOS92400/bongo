@@ -1,4 +1,4 @@
-.PHONY: all build dist loadtest-bundle storage-report bench bench-compare soak generate test test-race test-integration test-all fmt fmt-check lint check-image-pins sec clean run dev ui-test ui-test-headed ui-test-setup ui-shots validate seed
+.PHONY: all build dist loadtest-bundle storage-report bench bench-compare soak generate test test-race test-integration test-upgrade test-all fmt fmt-check lint check-image-pins sec clean run dev ui-test ui-test-headed ui-test-setup ui-shots validate seed config-doc
 
 BINARY     := bongo
 IMPORT_BIN := bongo-import
@@ -20,8 +20,10 @@ build: generate
 	go build -ldflags "$(BUILD_LDFLAGS)" -o $(BUILD_DIR)/$(IMPORT_BIN) ./cmd/bongo-import
 	go build -ldflags "$(BUILD_LDFLAGS)" -o $(BUILD_DIR)/bongo-update ./cmd/bongo-update
 
-## dist builds shareable standalone binary release zips (linux amd64 + arm64)
-## under dist/. Override targets with: make dist PLATFORMS="linux/amd64".
+## dist builds shareable standalone binary release zips under dist/:
+## server zips for linux amd64 + arm64, and bongo-import zips for linux, macOS and
+## windows on amd64 + arm64. Override with: make dist PLATFORMS="linux/amd64"
+## IMPORT_PLATFORMS="darwin/arm64" (either may be empty).
 dist:
 	scripts/package-release.sh
 
@@ -105,10 +107,15 @@ test-cover:
 
 ## The integration suite only. Slower (~6 min) and starts real servers.
 test-integration:
-	go test -race -tags=integration -timeout 800s ./test/integration/...
+	go test -race -tags=integration -timeout 800s -skip '^TestUpgradeFromV017$$' ./test/integration/...
+
+## test-upgrade builds v0.17.0 from its tag (may download its Go toolchain), runs it
+## on a seeded data directory and upgrades it in place (docs/compatibility.md).
+test-upgrade:
+	go test -race -tags=integration -timeout 10m -run '^(TestUpgradeFromV017|TestUpgradeMarkerListIsComplete)$$' ./test/integration/...
 
 ## Everything CI runs, in CI's order. Use this before pushing.
-test-all: fmt-check test-race test-integration
+test-all: fmt-check test-race test-integration test-upgrade
 	@echo "test-all: unit + integration passed, formatting clean"
 
 ## Quality targets
@@ -133,6 +140,10 @@ lint:
 
 check-image-pins:
 	go run ./scripts/checkimagepins deploy/docker-compose.yml
+
+# Regenerate docs/configuration.md from the Config structs (internal/config/reference_test.go).
+config-doc:
+	go test ./internal/config -run TestConfigReference -update-config-doc
 
 sec:
 	GOCACHE=$(SEC_GOCACHE) govulncheck ./...

@@ -119,6 +119,12 @@ func lastSegment(p string) (string, string) {
 // blocks as it goes.
 func setLeaf(t *testing.T, v reflect.Value, parts []string) {
 	t.Helper()
+	setLeafWith(t, v, parts, func(fv reflect.Value) { setSentinel(t, fv) })
+}
+
+// setLeafWith walks to the leaf at parts as setLeaf does and hands it to set.
+func setLeafWith(t *testing.T, v reflect.Value, parts []string, set func(fv reflect.Value)) {
+	t.Helper()
 	for i := range v.NumField() {
 		f := v.Type().Field(i)
 		if hclName(f) != parts[0] {
@@ -131,34 +137,40 @@ func setLeaf(t *testing.T, v reflect.Value, parts []string) {
 				if fv.IsNil() {
 					fv.Set(reflect.New(fv.Type().Elem()))
 				}
-				setLeaf(t, fv.Elem(), parts[1:])
+				setLeafWith(t, fv.Elem(), parts[1:], set)
 			case reflect.Slice:
 				fv.Set(reflect.Append(fv, reflect.Zero(fv.Type().Elem())))
-				setLeaf(t, fv.Index(fv.Len()-1), parts[1:])
+				setLeafWith(t, fv.Index(fv.Len()-1), parts[1:], set)
 			default:
-				setLeaf(t, fv, parts[1:])
+				setLeafWith(t, fv, parts[1:], set)
 			}
 			return
 		}
-		switch fv.Kind() {
-		case reflect.String:
-			fv.SetString("diff-sentinel")
-		case reflect.Int:
-			fv.SetInt(fv.Int() + 1)
-		case reflect.Bool:
-			fv.SetBool(!fv.Bool())
-		case reflect.Float64:
-			fv.SetFloat(fv.Float() + 0.125)
-		case reflect.Slice:
-			fv.Set(reflect.Append(fv, reflect.ValueOf("diff-sentinel")))
-		case reflect.Map:
-			fv.Set(reflect.ValueOf(map[string]string{"diff-sentinel": "diff-sentinel"}))
-		default:
-			t.Fatalf("cannot set kind %s", fv.Kind())
-		}
+		set(fv)
 		return
 	}
 	t.Fatalf("no field %q", parts[0])
+}
+
+// setSentinel sets a leaf to a value distinct from its current one.
+func setSentinel(t *testing.T, fv reflect.Value) {
+	t.Helper()
+	switch fv.Kind() {
+	case reflect.String:
+		fv.SetString("diff-sentinel")
+	case reflect.Int:
+		fv.SetInt(fv.Int() + 1)
+	case reflect.Bool:
+		fv.SetBool(!fv.Bool())
+	case reflect.Float64:
+		fv.SetFloat(fv.Float() + 0.125)
+	case reflect.Slice:
+		fv.Set(reflect.Append(fv, reflect.ValueOf("diff-sentinel")))
+	case reflect.Map:
+		fv.Set(reflect.ValueOf(map[string]string{"diff-sentinel": "diff-sentinel"}))
+	default:
+		t.Fatalf("cannot set kind %s", fv.Kind())
+	}
 }
 
 func TestEveryClassifiedKeyIsDetectedByDiff(t *testing.T) {

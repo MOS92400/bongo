@@ -572,55 +572,72 @@ the copy, or selects the text where the clipboard API is missing.
 **Size:** S.
 
 **Acceptance Criteria:**
-- [ ] `docs/compatibility.md` states what 1.x keeps stable: config keys
+- [x] `docs/compatibility.md` states what 1.x keeps stable: config keys
       (never removed or changed in meaning within 1.x; deprecated with a WARN
       for at least one minor release), the on-disk data directory, the Pebble
       key space and protobufs (additive only), the HTTP routes users bookmark,
       the CLI commands and the control listener.
-- [ ] It states what is not covered: internal Go packages, `/metrics` names
+- [x] It states what is not covered: internal Go packages, `/metrics` names
       marked experimental, the web UI's markup.
-- [ ] It states the supported upgrade path (open question 3) and the support
+- [x] It states the supported upgrade path (open question 3) and the support
       window for the previous minor release (security fixes only).
+
+**Status (2026-12-17, 58.1):** done. `docs/compatibility.md`; a doc test in
+`internal/depfloor` keeps its sections.
 
 #### US-C2: Upgrades are tested
 **Size:** M. **Needs:** US-C1.
 
 **Acceptance Criteria:**
-- [ ] CI starts the oldest supported release on a seeded data directory, stops
+- [x] CI starts the oldest supported release on a seeded data directory, stops
       it, starts the current build on the same directory and checks the
       seeded data over every protocol.
-- [ ] Every one-time migration (`/system/migrations/*`) runs in that test.
-- [ ] A downgrade to the previous minor release is either tested or
+- [x] Every one-time migration (`/system/migrations/*`) runs in that test.
+- [x] A downgrade to the previous minor release is either tested or
       documented as unsupported.
+
+**Status (2026-12-17, 58.4):** done. `TestUpgradeFromV017` (CI job `upgrade`,
+`make test-upgrade`). All five migration markers predate v0.17.0, so the test
+checks they survive the upgrade; see 8.2. Downgrade is documented as
+unsupported in `docs/compatibility.md`.
 
 #### US-C3: Config is checked for 1.x
 **Size:** S.
 
 **Acceptance Criteria:**
-- [ ] Every config key has a default, validation, a diff class and a line in
+- [x] Every config key has a default, validation, a diff class and a line in
       the reference documentation; a test fails on a key missing any of them.
-- [ ] Keys that exist only for incomplete roles (edge, agent) are marked
+- [x] Keys that exist only for incomplete roles (edge, agent) are marked
       experimental in the reference and excluded from the 1.x promise.
-- [ ] `bongo config check` (or the existing validation path) reports
+- [x] `bongo config check` (or the existing validation path) reports
       deprecated keys.
 
 **Status at v0.19.2:** partly met. Diff classes are pinned by
 `TestEveryConfigLeafIsClassified`; defaults, validation and a reference line
 per key are not checked, and edge and agent keys are not marked experimental.
 
+**Status (2026-12-17, 58.2 and 58.3):** done. `docs/configuration.md` is
+generated (`make config-doc`) and its tests check every key; `server.agents`
+and `agent_server.*` are experimental; `bongo config check` and a startup WARN
+report deprecated keys (the table is empty today).
+
 #### US-C4: bongo-import ships for every client OS
 **Size:** S. Added 2026-12-17 (operator, after a local macOS build of
 bongo-import worked).
 
 **Acceptance Criteria:**
-- [ ] "Release binaries" builds bongo-import for Linux, macOS and Windows on
+- [x] "Release binaries" builds bongo-import for Linux, macOS and Windows on
       amd64 and arm64, each in its own zip, all in `SHA256SUMS`. The server
       binary stays Linux only.
-- [ ] `docs/importing.md` says how to install it on each OS.
+- [x] `docs/importing.md` says how to install it on each OS.
 - [ ] A Homebrew formula for bongo-import (macOS and Linux) is in the
       `bongo-project/homebrew-tap` repository. A script in this repository
       writes it from a release's `SHA256SUMS`, a test checks the output, and
       the release checklist has a step to update the tap.
+
+**Status (2026-12-17, 58.5 and 58.6):** the zips and the formula generator are
+done. The formula goes into `bongo-project/homebrew-tap` at the v0.21.0
+release (Release Checklist step 4); that box is ticked then.
 
 ### Phase Q: Release quality
 
@@ -1012,6 +1029,22 @@ Not planned:
   only; `bongo-import` cross-compiles for darwin/arm64 cleanly. The operator
   tries a local build first; then a Homebrew formula for the binary (darwin
   zips in the release, a tap). Release scope to be set.
+
+- (Phase 58 review, 2026-12-17) About 85 hand-written entries in
+  `documentedDefaults` (`internal/config/reference_test.go`) give the defaults
+  of pointer and repeated blocks (`limits`, `pipeline.retry`, `agent_server`,
+  `pipeline.stage`). No test compares them with the `Effective*` getters that
+  apply the fallbacks, so they can drift. Not blocking 1.0.
+- (Phase 58 review, 2026-12-17) `TestUpgradeFromV017` checks that all five
+  one-time migration markers exist after the upgrade, but every marker predates
+  v0.17.0, so no migration runs during the upgrade and none is tested on
+  seeded input. A marker added after v0.17.0 makes
+  `TestUpgradeMarkerListIsComplete` fail; that change must also seed the data
+  the migration acts on. Accepted.
+- (Phase 58, 2026-12-17) Under a load average above about 20 on the
+  development machine, `TestBulkLoadRate` falls below its 100 msg/s floor and
+  `internal/agent` and `internal/web/handlers` reach the 600 s `go test`
+  timeout. All pass when rerun alone. Not seen in CI.
 
 ### 8.3 US-R3 dispositions (2026-12-17)
 

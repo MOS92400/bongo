@@ -43,6 +43,14 @@ const (
 
 func nodeRestoreConfig(t *testing.T, dataDir string) *config.Config {
 	t.Helper()
+	return nodeRestoreConfigRaft(t, dataDir, t.TempDir())
+}
+
+// nodeRestoreConfigRaft is nodeRestoreConfig with the Raft data directory
+// chosen by the caller: a restore starts on an empty one, an upgrade reuses the
+// directory the old binary wrote.
+func nodeRestoreConfigRaft(t *testing.T, dataDir, raftDir string) *config.Config {
+	t.Helper()
 	cfg := config.Defaults()
 	cfg.Web.SessionSecret = nodeRestoreSecret
 	cfg.Server.Role = "server"
@@ -51,7 +59,7 @@ func nodeRestoreConfig(t *testing.T, dataDir string) *config.Config {
 	cfg.Server.AdvertiseAddr = "127.0.0.1"
 	cfg.Web.PlainHTTP = true
 	cfg.Storage.DataDir = dataDir
-	cfg.Cluster.Raft.DataDir = t.TempDir()
+	cfg.Cluster.Raft.DataDir = raftDir
 	cfg.Cluster.Gossip.EncryptionKey = "AAAAAAAAAAAAAAAAAAAAAA=="
 	cfg.SMTP.Enabled = true
 	cfg.IMAP.Enabled = true
@@ -191,6 +199,29 @@ func webPage(t *testing.T, c *http.Client, url string) string {
 		t.Fatalf("GET %s: %d", url, resp.StatusCode)
 	}
 	return string(b)
+}
+
+// assertIMAPStateEqual compares two imapState results: same folders, counts,
+// bytes and flags.
+func assertIMAPStateEqual(t *testing.T, user string, got, want map[string]map[string]imapMsgState) {
+	t.Helper()
+	if len(got) != len(want) {
+		t.Errorf("%s: %d folders, want %d", user, len(got), len(want))
+	}
+	for folder, wantMsgs := range want {
+		if len(got[folder]) != len(wantMsgs) {
+			t.Errorf("%s/%s: %d messages, want %d", user, folder, len(got[folder]), len(wantMsgs))
+		}
+		for id, w := range wantMsgs {
+			g := got[folder][id]
+			if g.body != w.body {
+				t.Errorf("%s/%s %s: bytes differ", user, folder, id)
+			}
+			if !slices.Equal(g.flags, w.flags) {
+				t.Errorf("%s/%s %s: flags %v, want %v", user, folder, id, g.flags, w.flags)
+			}
+		}
+	}
 }
 
 // TestNodeRestoreEndToEnd is the test behind docs/node-restore.md. It seeds a
@@ -407,25 +438,7 @@ func TestNodeRestoreEndToEnd(t *testing.T) {
 
 			// IMAP: same folders, counts, flags and bytes, with the original passwords.
 			for user, pass := range map[string]string{alice: alicePass, bob: bobPass} {
-				got := imapState(t, tlsAddr(cfg2), user, pass)
-				want := wantIMAP[user]
-				if len(got) != len(want) {
-					t.Errorf("%s: %d folders, want %d", user, len(got), len(want))
-				}
-				for folder, wantMsgs := range want {
-					if len(got[folder]) != len(wantMsgs) {
-						t.Errorf("%s/%s: %d messages, want %d", user, folder, len(got[folder]), len(wantMsgs))
-					}
-					for id, w := range wantMsgs {
-						g := got[folder][id]
-						if g.body != w.body {
-							t.Errorf("%s/%s %s: bytes differ", user, folder, id)
-						}
-						if !slices.Equal(g.flags, w.flags) {
-							t.Errorf("%s/%s %s: flags %v, want %v", user, folder, id, g.flags, w.flags)
-						}
-					}
-				}
+				assertIMAPStateEqual(t, user, imapState(t, tlsAddr(cfg2), user, pass), wantIMAP[user])
 			}
 
 			// CalDAV and CardDAV: the same objects.

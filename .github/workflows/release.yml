@@ -1,6 +1,7 @@
 name: Release binaries
 
-# Builds the standalone Linux zips (scripts/package-release.sh, the same as
+# Builds the Linux server zips and the bongo-import zips for Linux, macOS and
+# Windows (scripts/package-release.sh, the same as
 # `make dist`) for a version tag and attaches them to a GitHub release whose
 # notes are the annotated tag message. The container image is published
 # separately by publish-image.yml.

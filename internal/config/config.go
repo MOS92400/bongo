@@ -57,16 +57,26 @@ type Config struct {
 // Roles: "server" (Raft voter, full stack), "edge" (stateless proxy), "dev" (all-in-one ephemeral),
 // "agent" (remote processor, requires agents list).
 type ServerConfig struct {
-	Role       string `hcl:"role,optional" mapstructure:"role"`
-	Name       string `hcl:"name,optional" mapstructure:"name"`
+	// Role is the node's role: "dev" (all-in-one, ephemeral), "server" (Raft voter
+	// with every protocol), "edge" or "agent". Edge and agent are incomplete and
+	// experimental (docs/design/roles.md). Default "dev".
+	Role string `hcl:"role,optional" mapstructure:"role"`
+	// Name identifies this node in logs and, with role "agent", is the name the
+	// agent registers under. Defaults to the host name.
+	Name string `hcl:"name,optional" mapstructure:"name"`
+	// Datacenter labels the node's location. Nothing reads it today.
 	Datacenter string `hcl:"datacenter,optional" mapstructure:"datacenter"`
 	// BindAddr is the address the protocol listeners bind to. Raft and gossip
 	// do not follow it: they bind cluster.bind_addr, else the effective
 	// advertise address (AdvertiseAddr, else BindAddr), with "localhost"
 	// mapped to 127.0.0.1. See Config.ClusterBindHost.
-	BindAddr      string   `hcl:"bind_addr,optional" mapstructure:"bind_addr"`
-	AdvertiseAddr string   `hcl:"advertise_addr,optional" mapstructure:"advertise_addr"`
-	Agents        []string `hcl:"agents,optional" mapstructure:"agents"`
+	BindAddr string `hcl:"bind_addr,optional" mapstructure:"bind_addr"`
+	// AdvertiseAddr is the address other nodes use to reach this one for Raft and
+	// gossip. Empty uses bind_addr.
+	AdvertiseAddr string `hcl:"advertise_addr,optional" mapstructure:"advertise_addr"`
+	// Agents lists the agent types an agent-role node runs. Required when role is
+	// "agent". Experimental.
+	Agents []string `hcl:"agents,optional" mapstructure:"agents"`
 	// ControlAddr is the loopback host:port of the control listener that
 	// serves the /internal/* control-plane routes (queue, cluster snapshot,
 	// user create and so on), authenticated by an HMAC over
@@ -169,10 +179,16 @@ const DefaultAgentRegistrationPort = 8400
 // to reach the server (address, tls). On a server-role node, enabled and port
 // switch on the registration-only listener, which uses the same tls files.
 type AgentConfig struct {
-	ServerAddress string    `hcl:"address,optional" mapstructure:"address"`
-	Enabled       bool      `hcl:"enabled,optional" mapstructure:"enabled"`
-	Port          int       `hcl:"port,optional" mapstructure:"port"`
-	TLS           TLSConfig `hcl:"tls,block" mapstructure:"tls"`
+	// ServerAddress is the registration address (host:port) of the server an
+	// agent-role node registers with. Required when role is "agent". Experimental.
+	ServerAddress string `hcl:"address,optional" mapstructure:"address"`
+	// Enabled makes a server-role node accept agent registrations. Only valid with
+	// role "server". Experimental.
+	Enabled bool `hcl:"enabled,optional" mapstructure:"enabled"`
+	// Port is the registration listener port on a server-role node. 0 means 8400.
+	// Experimental.
+	Port int       `hcl:"port,optional" mapstructure:"port"`
+	TLS  TLSConfig `hcl:"tls,block" mapstructure:"tls"`
 }
 
 // AgentRegistrationEnabled reports whether a server-role node accepts agent
@@ -199,18 +215,26 @@ type ClusterConfig struct {
 	// PeerPort is the port of the node-to-node HTTPS listener that serves blob
 	// sync and cluster join. It is a flat key, not a block, so existing config
 	// files without it still load. Used only when the node has peers.
-	PeerPort int          `hcl:"peer_port,optional" mapstructure:"peer_port"`
-	Join     []string     `hcl:"join,optional" mapstructure:"join"`
-	Raft     RaftConfig   `hcl:"raft,block" mapstructure:"raft"`
-	Gossip   GossipConfig `hcl:"gossip,block" mapstructure:"gossip"`
-	TLS      TLSConfig    `hcl:"tls,block" mapstructure:"tls"`
+	PeerPort int `hcl:"peer_port,optional" mapstructure:"peer_port"`
+	// Join lists the peers this node contacts to join a cluster. Empty means a
+	// single node. Setting it requires gossip encryption and cluster TLS.
+	Join   []string     `hcl:"join,optional" mapstructure:"join"`
+	Raft   RaftConfig   `hcl:"raft,block" mapstructure:"raft"`
+	Gossip GossipConfig `hcl:"gossip,block" mapstructure:"gossip"`
+	TLS    TLSConfig    `hcl:"tls,block" mapstructure:"tls"`
 }
 
 type RaftConfig struct {
-	DataDir           string `hcl:"data_dir,optional" mapstructure:"data_dir"`
-	Port              int    `hcl:"port,optional" mapstructure:"port"`
-	SnapshotThreshold int    `hcl:"snapshot_threshold,optional" mapstructure:"snapshot_threshold"`
-	SnapshotInterval  string `hcl:"snapshot_interval,optional" mapstructure:"snapshot_interval"`
+	// DataDir is where the Raft state was meant to live. The running server does
+	// not read it today; only the backup lists it.
+	DataDir string `hcl:"data_dir,optional" mapstructure:"data_dir"`
+	// Port is the TCP port of the Raft transport.
+	Port int `hcl:"port,optional" mapstructure:"port"`
+	// SnapshotThreshold is how many committed Raft log entries trigger a snapshot.
+	SnapshotThreshold int `hcl:"snapshot_threshold,optional" mapstructure:"snapshot_threshold"`
+	// SnapshotInterval is how often Raft checks whether a snapshot is due, as a Go
+	// duration. Empty means 120s.
+	SnapshotInterval string `hcl:"snapshot_interval,optional" mapstructure:"snapshot_interval"`
 	// TrailingLogs is how many raft log entries are kept after a snapshot, so a
 	// lagging follower can still be caught up from the log instead of being
 	// shipped the whole snapshot.
@@ -267,11 +291,17 @@ func (c *RaftConfig) Validate() error {
 }
 
 type GossipConfig struct {
-	Port          int    `hcl:"port,optional" mapstructure:"port"`
+	// Port is the TCP and UDP port of the gossip transport.
+	Port int `hcl:"port,optional" mapstructure:"port"`
+	// EncryptionKey is the shared key that encrypts gossip traffic: base64 that
+	// decodes to 16, 24 or 32 bytes. A secret, never logged. Required when
+	// cluster.join is set.
 	EncryptionKey string `hcl:"encryption_key,optional" mapstructure:"encryption_key"`
 }
 
 type StorageConfig struct {
+	// DataDir is the directory that holds the Pebble database, the blob store and
+	// the derived indexes.
 	DataDir string       `hcl:"data_dir,optional" mapstructure:"data_dir"`
 	Pebble  PebbleConfig `hcl:"pebble,block" mapstructure:"pebble"`
 	// AttachmentDedupMinSize is the minimum encoded attachment size at or above
@@ -378,25 +408,44 @@ func (s *StorageConfig) AttachmentDedupMinBytes() int64 {
 }
 
 type PebbleConfig struct {
+	// CacheSize is the Pebble block cache size, such as "256MB" or "1GB". It must
+	// be positive.
 	CacheSize string `hcl:"cache_size,optional" mapstructure:"cache_size"`
-	WALDir    string `hcl:"wal_dir,optional" mapstructure:"wal_dir"`
+	// WALDir is a separate directory for the Pebble write-ahead log. Nothing reads
+	// it today, but the backup includes it.
+	WALDir string `hcl:"wal_dir,optional" mapstructure:"wal_dir"`
 }
 
 type TLSConfig struct {
+	// CertFile is the path to the PEM certificate chain.
 	CertFile string `hcl:"cert_file,optional" mapstructure:"cert_file"`
-	KeyFile  string `hcl:"key_file,optional" mapstructure:"key_file"`
-	CAFile   string `hcl:"ca_file,optional" mapstructure:"ca_file"`
+	// KeyFile is the path to the PEM private key for the certificate.
+	KeyFile string `hcl:"key_file,optional" mapstructure:"key_file"`
+	// CAFile is the path to a PEM bundle of certificate authorities, used to
+	// verify peers where the block uses mutual TLS.
+	CAFile string `hcl:"ca_file,optional" mapstructure:"ca_file"`
 }
 
 type SMTPConfig struct {
-	Enabled        bool `hcl:"enabled,optional" mapstructure:"enabled"`
-	Port           int  `hcl:"port,optional" mapstructure:"port"`
-	SubmissionPort int  `hcl:"submission_port,optional" mapstructure:"submission_port"`
+	// Enabled turns the SMTP listeners (MX, submission and submissions) on.
+	Enabled bool `hcl:"enabled,optional" mapstructure:"enabled"`
+	// Port is the MX listener port. In the dev role the production default of 25
+	// becomes 2525.
+	Port int `hcl:"port,optional" mapstructure:"port"`
+	// SubmissionPort is the STARTTLS submission port. In the dev role the
+	// production default of 587 becomes 2587.
+	SubmissionPort int `hcl:"submission_port,optional" mapstructure:"submission_port"`
 	// SubmissionsPort is the implicit-TLS submission port (RFC 8314, 465).
 	// 0 disables the listener. It needs smtp.tls (or dev mode).
-	SubmissionsPort int    `hcl:"submissions_port,optional" mapstructure:"submissions_port"`
-	Hostname        string `hcl:"hostname,optional" mapstructure:"hostname"`
-	ProxyProtocol   bool   `hcl:"proxy_protocol,optional" mapstructure:"proxy_protocol"`
+	SubmissionsPort int `hcl:"submissions_port,optional" mapstructure:"submissions_port"`
+	// Hostname is the server's mail host name, used as the HELO name on outbound
+	// connections and in Authentication-Results and trace headers. Empty falls
+	// back to the machine's host name when that is fully qualified.
+	Hostname string `hcl:"hostname,optional" mapstructure:"hostname"`
+	// ProxyProtocol makes the SMTP listeners read a PROXY protocol header from the
+	// proxy in server.trusted_proxies, so the client address is the real one.
+	// Requires trusted_proxies.
+	ProxyProtocol bool `hcl:"proxy_protocol,optional" mapstructure:"proxy_protocol"`
 	// SRSMaxAgeDays is how many days a rewritten forward sender (SRS address)
 	// stays reversible, so a bounce arriving later than this is refused.
 	// Default 21; valid range 1-365, and 0 means the default.
@@ -452,6 +501,8 @@ func (c SMTPConfig) GreylistSettings() SMTPGreylisting {
 // are Go duration strings ("5m", "4h"); there is no "d" unit, so 36 days is
 // "864h".
 type SMTPGreylisting struct {
+	// Enabled turns greylisting on at RCPT on the MX port. The three timings below
+	// are validated whether or not it is on.
 	Enabled bool `hcl:"enabled,optional" mapstructure:"enabled"`
 	// Delay is how long a retry must wait after the first attempt.
 	Delay string `hcl:"delay,optional" mapstructure:"delay"`
@@ -531,13 +582,17 @@ func (s *SMTPConfig) ParseTrustedNetworks() ([]*net.IPNet, error) {
 }
 
 type SMTPLimits struct {
+	// MaxMessageSize is the largest accepted message, such as "25MB".
 	MaxMessageSize string `hcl:"max_message_size,optional" mapstructure:"max_message_size"`
 	// MaxRecipients caps recipients per message on every path. 0 or below
 	// means the default of 100, never unlimited. A per-user send limit can
 	// raise it to 1000, so the submission listeners advertise
 	// max(MaxRecipients, 1000) and enforce each user's cap themselves.
-	MaxRecipients  int `hcl:"max_recipients,optional" mapstructure:"max_recipients"`
+	MaxRecipients int `hcl:"max_recipients,optional" mapstructure:"max_recipients"`
+	// MaxConnections caps concurrent connections per SMTP listener.
 	MaxConnections int `hcl:"max_connections,optional" mapstructure:"max_connections"`
+	// FloodThreshold is how many messages one sender may submit per hour before
+	// the flood limiter refuses more. 0 or below disables it.
 	FloodThreshold int `hcl:"flood_threshold,optional" mapstructure:"flood_threshold"`
 	// MessagesPerMinute caps accepted inbound messages per source IP per minute.
 	// 0 disables the limit.
@@ -571,9 +626,16 @@ type SMTPLimits struct {
 }
 
 type SMTPRelay struct {
-	Enabled  bool   `hcl:"enabled,optional" mapstructure:"enabled"`
-	Host     string `hcl:"host,optional" mapstructure:"host"`
+	// Enabled sends outbound mail through the smarthost in host instead of
+	// delivering to each recipient's MX. It has no effect while host is empty.
+	Enabled bool `hcl:"enabled,optional" mapstructure:"enabled"`
+	// Host is the smarthost, as host:port.
+	Host string `hcl:"host,optional" mapstructure:"host"`
+	// Username is the SMTP AUTH user name for the smarthost. Treated as a secret:
+	// never logged.
 	Username string `hcl:"username,optional" mapstructure:"username"`
+	// Password is the SMTP AUTH password for the smarthost. A secret: never
+	// logged.
 	Password string `hcl:"password,optional" mapstructure:"password"`
 	// AllowInsecureAuth permits sending AUTH credentials over an unencrypted
 	// connection. Use only when relaying over a trusted private network where
@@ -597,15 +659,27 @@ type SMTPRelay struct {
 }
 
 type SMTPDKIMConfig struct {
-	Selector       string `hcl:"selector,optional" mapstructure:"selector"`
-	Domain         string `hcl:"domain,optional" mapstructure:"domain"`
+	// Selector is the DKIM selector used when signing outbound mail.
+	Selector string `hcl:"selector,optional" mapstructure:"selector"`
+	// Domain is the server's mail domain. It is seeded as a managed domain at
+	// startup and used for the HELO name when smtp.hostname gives none.
+	Domain string `hcl:"domain,optional" mapstructure:"domain"`
+	// PrivateKeyFile is the path to the PEM private key the signer uses. Empty
+	// turns file-configured DKIM signing off.
 	PrivateKeyFile string `hcl:"private_key_file,optional" mapstructure:"private_key_file"`
 }
 
 type IMAPConfig struct {
-	Enabled       bool `hcl:"enabled,optional" mapstructure:"enabled"`
-	Port          int  `hcl:"port,optional" mapstructure:"port"`
-	PortTLS       int  `hcl:"port_tls,optional" mapstructure:"port_tls"`
+	// Enabled turns the IMAP listeners on.
+	Enabled bool `hcl:"enabled,optional" mapstructure:"enabled"`
+	// Port is the STARTTLS IMAP port. In the dev role the production default of
+	// 143 becomes 1143.
+	Port int `hcl:"port,optional" mapstructure:"port"`
+	// PortTLS is the implicit-TLS IMAPS port. In the dev role the production
+	// default of 993 becomes 1993.
+	PortTLS int `hcl:"port_tls,optional" mapstructure:"port_tls"`
+	// ProxyProtocol makes the IMAP listeners read a PROXY protocol header from the
+	// proxy in server.trusted_proxies. Requires trusted_proxies.
 	ProxyProtocol bool `hcl:"proxy_protocol,optional" mapstructure:"proxy_protocol"`
 	// MaxConnections caps concurrent connections per listener (plain and TLS
 	// each get their own cap, as SMTP does). 0 or below means the default, 1024.
@@ -617,7 +691,9 @@ type IMAPConfig struct {
 	// OtherUsersPrefix and SharedPrefix are the NAMESPACE prefixes for other
 	// users' and shared mailboxes. A personal folder may not take either name.
 	OtherUsersPrefix string `hcl:"other_users_prefix,optional" mapstructure:"other_users_prefix"`
-	SharedPrefix     string `hcl:"shared_prefix,optional" mapstructure:"shared_prefix"`
+	// SharedPrefix is the NAMESPACE prefix for shared folders. It must differ from
+	// other_users_prefix, ignoring case.
+	SharedPrefix string `hcl:"shared_prefix,optional" mapstructure:"shared_prefix"`
 }
 
 // Default IMAP namespace prefixes. internal/store declares the same strings
@@ -658,9 +734,16 @@ func (c IMAPConfig) validateNamespacePrefixes() error {
 }
 
 type POP3Config struct {
-	Enabled       bool `hcl:"enabled,optional" mapstructure:"enabled"`
-	Port          int  `hcl:"port,optional" mapstructure:"port"`
-	PortTLS       int  `hcl:"port_tls,optional" mapstructure:"port_tls"`
+	// Enabled turns the POP3 listeners on.
+	Enabled bool `hcl:"enabled,optional" mapstructure:"enabled"`
+	// Port is the STARTTLS POP3 port. In the dev role the production default of
+	// 110 becomes 1110.
+	Port int `hcl:"port,optional" mapstructure:"port"`
+	// PortTLS is the implicit-TLS POP3S port. In the dev role the production
+	// default of 995 becomes 1995.
+	PortTLS int `hcl:"port_tls,optional" mapstructure:"port_tls"`
+	// ProxyProtocol makes the POP3 listeners read a PROXY protocol header from the
+	// proxy in server.trusted_proxies. Requires trusted_proxies.
 	ProxyProtocol bool `hcl:"proxy_protocol,optional" mapstructure:"proxy_protocol"`
 	// MaxConnections caps concurrent connections per listener (plain and TLS
 	// each get their own cap, as SMTP does). 0 or below means the default, 1024.
@@ -672,12 +755,22 @@ type POP3Config struct {
 }
 
 type WebConfig struct {
-	Enabled          bool         `hcl:"enabled,optional" mapstructure:"enabled"`
-	Port             int          `hcl:"port,optional" mapstructure:"port"`
-	SessionSecret    string       `hcl:"session_secret,optional" mapstructure:"session_secret"`
-	TLS              WebTLSConfig `hcl:"tls,block" mapstructure:"tls"`
-	HTTPSRedirect    bool         `hcl:"https_redirect,optional" mapstructure:"https_redirect"`
-	HTTPRedirectPort int          `hcl:"http_redirect_port,optional" mapstructure:"http_redirect_port"`
+	// Enabled is meant to switch the web server off. Nothing reads it today.
+	Enabled bool `hcl:"enabled,optional" mapstructure:"enabled"`
+	// Port is the HTTPS port of the web UI. In the dev role the production default
+	// of 443 becomes 8080.
+	Port int `hcl:"port,optional" mapstructure:"port"`
+	// SessionSecret keys the HMAC on the session cookies. A secret: never logged.
+	// Required outside the dev role, where it must be at least 32 bytes. Empty is
+	// accepted in dev.
+	SessionSecret string       `hcl:"session_secret,optional" mapstructure:"session_secret"`
+	TLS           WebTLSConfig `hcl:"tls,block" mapstructure:"tls"`
+	// HTTPSRedirect starts a plain HTTP listener on http_redirect_port that
+	// redirects to HTTPS. Not used in the dev role.
+	HTTPSRedirect bool `hcl:"https_redirect,optional" mapstructure:"https_redirect"`
+	// HTTPRedirectPort is the port of the HTTP to HTTPS redirect listener. 0 means
+	// 80.
+	HTTPRedirectPort int `hcl:"http_redirect_port,optional" mapstructure:"http_redirect_port"`
 	// PlainHTTP disables TLS for the web server. Use when running behind a
 	// TLS-terminating reverse proxy on a trusted network.
 	PlainHTTP bool `hcl:"plain_http,optional" mapstructure:"plain_http"`
@@ -781,7 +874,7 @@ type CalendarSubscriptionsConfig struct {
 	// link-local addresses. Off by default: the URL is typed by a user, so on
 	// an internet-facing server it is a way to reach the internal network. It
 	// lifts only the address rule; the port, scheme and user-information rules
-	// stay. A bool has nothing to validate. Restart to change.
+	// stay. Restart to change.
 	AllowPrivateNetworks bool `hcl:"allow_private_networks,optional" mapstructure:"allow_private_networks"`
 }
 
@@ -792,6 +885,7 @@ func (c *Config) SubscriptionsAllowPrivateNetworks() bool {
 }
 
 type CalDAVConfig struct {
+	// Enabled is meant to switch CalDAV and CardDAV on. Nothing reads it today.
 	Enabled bool `hcl:"enabled,optional" mapstructure:"enabled"`
 }
 
@@ -838,6 +932,8 @@ func (a AntispamConfig) DMARCEnforce() bool { return !a.DMARCMonitorOnly }
 // its own scoring weight. Fields feed internal/dnsbl.NewChecker; this package
 // has no knowledge of dnsbl.Checker and never constructs one.
 type DNSBLConfig struct {
+	// Enabled queries the listed blocklist zones for each connecting address and
+	// adds their weights to the spam score.
 	Enabled bool `hcl:"enabled,optional" mapstructure:"enabled"`
 	// Timeout is a duration string (e.g. "5s"), parsed by DNSBLTimeout().
 	Timeout string `hcl:"timeout,optional" mapstructure:"timeout"`
@@ -855,7 +951,11 @@ type DNSBLConfig struct {
 // so it must be declared before any hcl attribute tags for gohcl to parse it
 // as the block's label.
 type DNSBLZone struct {
-	Name   string  `hcl:"name,label"`
+	// Name is the blocklist zone, the label of the zone block, for example
+	// "zen.spamhaus.org". Required, and unique after normalisation.
+	Name string `hcl:"name,label"`
+	// Weight is what a listing in this zone adds to the spam score, from 0 to 1. 0
+	// or omitted means 0.25.
 	Weight float64 `hcl:"weight,optional" mapstructure:"weight"`
 }
 
@@ -1022,6 +1122,8 @@ func (c *DNSBLConfig) Validate() error {
 }
 
 type AntispamBuiltin struct {
+	// Enabled turns the built-in Bayesian classifier on when the antispam stage
+	// uses the builtin backend.
 	Enabled bool `hcl:"enabled,optional" mapstructure:"enabled"`
 	// Threshold is the spam score at or above which mail is tagged as spam and
 	// routed to Junk. Valid range (0.0, 1.0]. Defaults to 0.5 when unset.
@@ -1063,8 +1165,12 @@ func (b AntispamBuiltin) SpamHighThreshold() float32 {
 }
 
 type RspamdConfig struct {
-	Enabled bool   `hcl:"enabled,optional" mapstructure:"enabled"`
-	URL     string `hcl:"url,optional" mapstructure:"url"`
+	// Enabled uses rspamd as the antispam backend when the antispam stage names
+	// it.
+	Enabled bool `hcl:"enabled,optional" mapstructure:"enabled"`
+	// URL is rspamd's scan endpoint (the normal worker). Empty means
+	// http://localhost:11333.
+	URL string `hcl:"url,optional" mapstructure:"url"`
 	// Timeout is a duration string (e.g. "30s"), parsed by RspamdTimeout().
 	Timeout string `hcl:"timeout,optional" mapstructure:"timeout"`
 	// Password is sent as rspamd's Password header. A secret: never written to a log.
@@ -1152,9 +1258,12 @@ func (r RspamdConfig) RspamdURL() string {
 // accepts (internal/pipeline/antispam/spamassassin.go) — there is no processor
 // option for anything beyond host/port/timeout/threshold, so none is added here.
 type SpamAssassinConfig struct {
-	Enabled bool   `hcl:"enabled,optional" mapstructure:"enabled"`
-	Host    string `hcl:"host,optional" mapstructure:"host"`
-	Port    int    `hcl:"port,optional" mapstructure:"port"`
+	// Enabled uses spamd as the antispam backend when the antispam stage names it.
+	Enabled bool `hcl:"enabled,optional" mapstructure:"enabled"`
+	// Host is the spamd host name. Empty means localhost.
+	Host string `hcl:"host,optional" mapstructure:"host"`
+	// Port is the spamd TCP port. 0 means 783.
+	Port int `hcl:"port,optional" mapstructure:"port"`
 	// Timeout is a duration string (e.g. "30s"), parsed by SATimeout().
 	Timeout string `hcl:"timeout,optional" mapstructure:"timeout"`
 	// Threshold is the spamd raw-score threshold used to normalise its score
@@ -1226,8 +1335,10 @@ type AntivirusConfig struct {
 }
 
 type ClamAVConfig struct {
-	Enabled bool   `hcl:"enabled,optional" mapstructure:"enabled"`
-	Socket  string `hcl:"socket,optional" mapstructure:"socket"`
+	// Enabled uses ClamAV when the antivirus stage is on.
+	Enabled bool `hcl:"enabled,optional" mapstructure:"enabled"`
+	// Socket is the path of clamd's Unix socket.
+	Socket string `hcl:"socket,optional" mapstructure:"socket"`
 	// OnFailure controls what happens to a message when clamd is unreachable
 	// or returns an error response. Valid values: "quarantine" (default —
 	// the message is not delivered unscanned; drainable later via the admin
@@ -1548,11 +1659,21 @@ var knownBackends = map[string]bool{
 
 // PipelineConfig controls the inbound mail processing pipeline.
 type PipelineConfig struct {
-	Workers             int    `hcl:"workers,optional" mapstructure:"workers"`
-	PollInterval        string `hcl:"poll_interval,optional" mapstructure:"poll_interval"`
-	ErrorRetention      string `hcl:"error_retention,optional" mapstructure:"error_retention"`
+	// Workers is how many inbound messages the pipeline processes at once.
+	Workers int `hcl:"workers,optional" mapstructure:"workers"`
+	// PollInterval is how often the pipeline polls the spool for new messages, as
+	// a Go duration.
+	PollInterval string `hcl:"poll_interval,optional" mapstructure:"poll_interval"`
+	// ErrorRetention is how long a message that failed the pipeline stays in the
+	// error spool: whole days ("30d") or a Go duration. Must be positive. Empty
+	// means 30d.
+	ErrorRetention string `hcl:"error_retention,optional" mapstructure:"error_retention"`
+	// QuarantineRetention is how long quarantined mail is kept: whole days ("30d")
+	// or a Go duration. Must be positive. Empty means 30d.
 	QuarantineRetention string `hcl:"quarantine_retention,optional" mapstructure:"quarantine_retention"`
-	MessageTimeout      string `hcl:"message_timeout,optional" mapstructure:"message_timeout"`
+	// MessageTimeout bounds the processing of one message, as a positive Go
+	// duration. Empty means 2m.
+	MessageTimeout string `hcl:"message_timeout,optional" mapstructure:"message_timeout"`
 	// MaxIncoming is how many accepted messages may wait for local delivery
 	// before SMTP answers MAIL with 451 4.3.2 until the backlog falls. Zero
 	// means no limit.
@@ -1564,7 +1685,9 @@ type PipelineConfig struct {
 	// and, with several nodes, each node enforces its own budget, so the
 	// effective cluster-wide ceiling is the limit multiplied by the number of
 	// nodes that process mail. There is deliberately no cluster-wide counter.
-	ForwardMaxPerHour       int           `hcl:"forward_max_per_hour,optional" mapstructure:"forward_max_per_hour"`
+	ForwardMaxPerHour int `hcl:"forward_max_per_hour,optional" mapstructure:"forward_max_per_hour"`
+	// ForwardVerifyMaxPerHour caps forward-verification mails per user per hour. 0
+	// disables the limit.
 	ForwardVerifyMaxPerHour int           `hcl:"forward_verify_max_per_hour,optional" mapstructure:"forward_verify_max_per_hour"`
 	Stages                  []StageConfig `hcl:"stage,block" mapstructure:"stage"`
 	// Retry bounds the retry of temporary stage failures (pipeline_retry.go).
@@ -1575,10 +1698,12 @@ type PipelineConfig struct {
 
 // QueueConfig controls the outbound-delivery queue worker.
 type QueueConfig struct {
+	// PollInterval is how often the outbound queue worker looks for messages due
+	// for delivery, as a Go duration.
 	PollInterval string `hcl:"poll_interval,optional" mapstructure:"poll_interval"`
 	// BounceCopyPostmaster delivers a headers-only copy of each generated
 	// bounce to postmaster@ the sender's hosted domain, else to
-	// smtp.postmaster_account. Default false. A bool needs no Validate check.
+	// smtp.postmaster_account. Default false.
 	BounceCopyPostmaster bool `hcl:"bounce_copy_postmaster,optional" mapstructure:"bounce_copy_postmaster"`
 	// MaxLifetime is how long a message may stay queued, measured from its
 	// created_at, before it is bounced. Whole days ("5d") or any Go duration.
@@ -1682,8 +1807,13 @@ func (c *QueueConfig) QueuePollInterval() time.Duration {
 // StageConfig defines a single processing stage in the inbound pipeline.
 // In HCL: stage "antispam" { enabled = true; backend = "builtin" }
 type StageConfig struct {
-	Name    string `hcl:"name,label" mapstructure:"name"`
-	Enabled bool   `hcl:"enabled,optional" mapstructure:"enabled"`
+	// Name is the stage, the label of the stage block: antispam, antivirus,
+	// attachment_policy or rules. The list replaces the default stages wholesale.
+	Name string `hcl:"name,label" mapstructure:"name"`
+	// Enabled runs the stage.
+	Enabled bool `hcl:"enabled,optional" mapstructure:"enabled"`
+	// Backend names the engine for the antispam stage (builtin, rspamd or
+	// spamassassin) or the antivirus stage (clamav). The other stages take none.
 	Backend string `hcl:"backend,optional" mapstructure:"backend"`
 }
 
@@ -1832,12 +1962,17 @@ type TelemetryConfig struct {
 }
 
 type PrometheusConfig struct {
+	// Enabled is meant to serve Prometheus metrics. Nothing reads it today.
 	Enabled bool `hcl:"enabled,optional" mapstructure:"enabled"`
-	Port    int  `hcl:"port,optional" mapstructure:"port"`
+	// Port is meant to be the metrics port. Nothing reads it today.
+	Port int `hcl:"port,optional" mapstructure:"port"`
 }
 
 type LogConfig struct {
-	Level  string `hcl:"level,optional" mapstructure:"level"`
+	// Level is the log level: debug, info, warn or error. Reloads without a
+	// restart.
+	Level string `hcl:"level,optional" mapstructure:"level"`
+	// Format is the log format, "json" or "text".
 	Format string `hcl:"format,optional" mapstructure:"format"`
 	// Components sets a level per component, overriding Level for messages
 	// from that component (see LogComponents). Hot on reload. A component

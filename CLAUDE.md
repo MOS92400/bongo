@@ -47,7 +47,8 @@ make all              # generate templ + build all binaries
 make build            # generate + go build bin/bongo + bin/bongo-import + bin/bongo-update
 make generate         # templ generate (required before build)
 make test             # go test ./... (unit only; integration needs make test-integration)
-make test-all         # fmt-check + test-race + test-integration
+make test-all         # fmt-check + test-race + test-integration + test-upgrade
+make test-upgrade     # build v0.17.0 from its tag and upgrade a seeded data dir in place
 make test-race        # go test -race ./...
 make test-cover       # go test -race -cover ./...
 make lint             # golangci-lint run
@@ -57,7 +58,7 @@ make dev              # build + run dev server, validate, seed test data, wait (
 make seed             # seed test data into a running dev server
 make ui-shots OUT=dir # screenshot every route (light, dark, mobile); not in CI
 make soak [SCALE=quick|medium]   # disk-bounded soak with a soakhooks build (docs/storage.md); not in CI
-make dist             # linux amd64/arm64 release zips under dist/
+make dist             # server zips (linux) and bongo-import zips (linux, macOS, windows; amd64/arm64) under dist/
 make loadtest-bundle VERSION=vX.Y.Z  # load test bundle for two VMs under dist/ (docs/load-testing.md)
 make clean            # rm -rf bin/
 
@@ -78,10 +79,16 @@ Three binaries: `bongo` (the server), `bongo-import` (mail import from mbox/mail
 2. Merge the PR and wait for `main` CI to go green.
 3. Tag with an annotated tag once the operator approves. The tag message becomes the
    release notes. The push runs "Release binaries" and "Publish image".
-4. Take the image digest from the "exporting manifest list sha256" line of the
+4. Once "Release binaries" has published, update the Homebrew tap: download the
+   release's `SHA256SUMS`, run
+   `go run ./scripts/homebrew -version vX.Y.Z -sums SHA256SUMS -out Formula/bongo-import.rb`
+   and commit the formula (with `scripts/homebrew/tap-README.md` as the tap's
+   `README.md` the first time) to `bongo-project/homebrew-tap`. Needs the operator's
+   go, like the website; there is no cross-repo token.
+5. Take the image digest from the "exporting manifest list sha256" line of the
    publish log, and hand the digest, notes and checklist to the InfraWork session.
    Production deploys need the operator's go there.
-5. Update the update endpoint. The release step is deploying the `bongo-update` image
+6. Update the update endpoint. The release step is deploying the `bongo-update` image
    ("Publish image" pushes `ghcr.io/bongo-project/bongo-update` for the tag, built from
    `deploy/update.Dockerfile`). Its latest version defaults to the version it was built
    with, so the tag is the setting. When the release fixes a security issue, set
@@ -92,7 +99,7 @@ Three binaries: `bongo` (the server), `bongo-import` (mail import from mbox/mail
    `BONGO_UPDATE_LATEST`, so an rc image never advertises itself. Needs the operator's go,
    like prod, and only once the release binaries and image are published: deploying
    earlier would advertise a release that does not exist yet. Settings: `cmd/bongo-update/README.md`.
-6. Sync the website (`scripts/sync_docs.py`, `scripts/sync_releases.py`,
+7. Sync the website (`scripts/sync_docs.py`, `scripts/sync_releases.py`,
    `latest_release` in `_config.yml`). Publishing it needs the operator's go.
 
 ## Architecture Overview
