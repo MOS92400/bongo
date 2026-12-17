@@ -221,7 +221,8 @@ mkdir -p logs
 test -f secrets/dkim.key || echo "!! generate secrets/dkim.key first (see §4)"
 
 # docker-compose.yml pins a specific image tag, which may be older than the
-# release you want. Set the bongo service's `image:` tag first, e.g.
+# release you want. Read ../docs/compatibility.md (upgrade path, downgrade
+# limits) before changing the tag. Set the bongo service's `image:` tag first, e.g.
 # ghcr.io/bongo-project/bongo:X.Y.Z.
 docker compose pull                 # pull the image from ghcr.io/bongo-project/bongo
 docker compose up -d

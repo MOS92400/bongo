@@ -366,6 +366,10 @@ Cron jobs and web applications on the same host can send mail through
 
 ## 10. Upgrading
 
+Read the [compatibility policy](compatibility.md) first: it gives the supported
+upgrade path (v0.17.0 and later go straight to 1.0), the support window and why
+downgrading is unsupported. Take a backup before you upgrade.
+
 Stop the service, replace the two binaries, start it again — data in
 `/var/lib/bongo` and your config are untouched:
 

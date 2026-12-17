@@ -2215,3 +2215,8 @@ Asked about the tag, the operator reversed decision 21: both findings fixed firs
 - Orchestrator also: fetched mail keeps its Date header unless later than the fetch (otherwise a first fetch dates years of mail today); cluster.syncDir replaced by fsx.SyncDir; panic value trimmed at a rune boundary; no misleading GC warning on shutdown.
 - PATTERN: [durability] A cleanup-on-failure that removes the final path must tell a fresh create from an in-place overwrite: on an overwrite the final file is the only copy.
 - PATTERN: [durability] fsync on darwin is F_FULLFSYNC (milliseconds); tests that write many files need a no-op sync hook in TestMain, and offline bulk tools an explicit non-durable mode.
+
+## 2026-12-17 — 58.1 US-C1: the 1.x compatibility policy is written down — DONE
+
+- docs/compatibility.md (stable surfaces, not covered, metrics marking, upgrade path from v0.17.0, support window, downgrade unsupported with traps); links from install.md, deploy/README.md, SECURITY.md; doc test, mutation-checked. Review MINOR: control_addr format, calendar routes, migration-marker bullet, example path fixed before commit
+- PATTERN: [docs] A stability promise names only routes, commands and keys checked in the code; a wrong name becomes a 1.x obligation
