@@ -91,8 +91,25 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod
-      # Matches the Makefile test-integration target.
-      - run: go test -race -tags=integration -timeout 800s ./test/integration/...
+      # Matches the Makefile test-integration target. The upgrade test has its
+      # own job (it needs the v0.17.0 tag and builds it): make test-upgrade.
+      - run: go test -race -tags=integration -timeout 800s -skip '^TestUpgradeFromV017$' ./test/integration/...
+
+  # Starts v0.17.0 on a seeded data directory, stops it and starts this build
+  # on the same directory (docs/compatibility.md, "Upgrade path"). The test
+  # fails, not skips, when the tag or toolchain is missing under CI.
+  upgrade:
+    runs-on: ${{ vars.CI_RUNNER && fromJSON(vars.CI_RUNNER) || 'ubuntu-latest' }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+      - run: go test -race -tags=integration -timeout 10m -run '^(TestUpgradeFromV017|TestUpgradeMarkerListIsComplete)$' ./test/integration/...
 
   build:
     runs-on: ${{ vars.CI_RUNNER && fromJSON(vars.CI_RUNNER) || 'ubuntu-latest' }}

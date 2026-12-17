@@ -1013,6 +1013,22 @@ Not planned:
   tries a local build first; then a Homebrew formula for the binary (darwin
   zips in the release, a tap). Release scope to be set.
 
+- (Phase 58 review, 2026-12-17) About 85 hand-written entries in
+  `documentedDefaults` (`internal/config/reference_test.go`) give the defaults
+  of pointer and repeated blocks (`limits`, `pipeline.retry`, `agent_server`,
+  `pipeline.stage`). No test compares them with the `Effective*` getters that
+  apply the fallbacks, so they can drift. Not blocking 1.0.
+- (Phase 58 review, 2026-12-17) `TestUpgradeFromV017` checks that all five
+  one-time migration markers exist after the upgrade, but every marker predates
+  v0.17.0, so no migration runs during the upgrade and none is tested on
+  seeded input. A marker added after v0.17.0 makes
+  `TestUpgradeMarkerListIsComplete` fail; that change must also seed the data
+  the migration acts on. Accepted.
+- (Phase 58, 2026-12-17) Under a load average above about 20 on the
+  development machine, `TestBulkLoadRate` falls below its 100 msg/s floor and
+  `internal/agent` and `internal/web/handlers` reach the 600 s `go test`
+  timeout. All pass when rerun alone. Not seen in CI.
+
 ### 8.3 US-R3 dispositions (2026-12-17)
 
 Every item in 8.2 of this PRD and of `prd-administration-v0.17.md` was checked

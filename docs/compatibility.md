@@ -107,7 +107,9 @@ release.
 
 ## Upgrade path
 
-- v0.17.0 and later upgrade straight to 1.0.
+- v0.17.0 and later upgrade straight to 1.0. The upgrade from v0.17.0 is tested
+  in CI: `TestUpgradeFromV017` in `test/integration/upgrade_test.go` seeds a
+  data directory with v0.17.0, stops it and starts the current build on it.
 - An install older than v0.17.0 upgrades to v0.17.x first, starts it once, and
   then upgrades to 1.0.
 

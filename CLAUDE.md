@@ -47,7 +47,8 @@ make all              # generate templ + build all binaries
 make build            # generate + go build bin/bongo + bin/bongo-import + bin/bongo-update
 make generate         # templ generate (required before build)
 make test             # go test ./... (unit only; integration needs make test-integration)
-make test-all         # fmt-check + test-race + test-integration
+make test-all         # fmt-check + test-race + test-integration + test-upgrade
+make test-upgrade     # build v0.17.0 from its tag and upgrade a seeded data dir in place
 make test-race        # go test -race ./...
 make test-cover       # go test -race -cover ./...
 make lint             # golangci-lint run
