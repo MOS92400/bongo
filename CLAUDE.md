@@ -57,7 +57,7 @@ make dev              # build + run dev server, validate, seed test data, wait (
 make seed             # seed test data into a running dev server
 make ui-shots OUT=dir # screenshot every route (light, dark, mobile); not in CI
 make soak [SCALE=quick|medium]   # disk-bounded soak with a soakhooks build (docs/storage.md); not in CI
-make dist             # linux amd64/arm64 release zips under dist/
+make dist             # server zips (linux) and bongo-import zips (linux, macOS, windows; amd64/arm64) under dist/
 make loadtest-bundle VERSION=vX.Y.Z  # load test bundle for two VMs under dist/ (docs/load-testing.md)
 make clean            # rm -rf bin/
 

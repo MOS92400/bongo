@@ -2,10 +2,14 @@
 #
 # package-release.sh — build standalone binary release zips for Bongo.
 #
-# Produces, under dist/, one zip per target OS/arch containing the two static
-# binaries plus the example config, systemd unit and install guide — everything
-# a first-time user needs to install and run a server without Docker or a build
-# toolchain.
+# Produces, under dist/, one server zip per Linux OS/arch containing the two
+# static binaries plus the example config, systemd unit and install guide —
+# everything a first-time user needs to install and run a server without Docker
+# or a build toolchain. It also produces one bongo-import-only zip per client
+# OS/arch (Linux, macOS, Windows; amd64 and arm64).
+#
+# Overrides: PLATFORMS (server zips; may be empty), IMPORT_PLATFORMS (import
+# zips; may be empty) and DIST_DIR (output directory, removed first).
 #
 # Usage:
 #   scripts/package-release.sh [version]
@@ -24,14 +28,39 @@ VERSION_PKG="github.com/bongo-project/bongo/internal/version"
 LDFLAGS="-s -w -X ${VERSION_PKG}.Version=${VERSION} -X ${VERSION_PKG}.Commit=${COMMIT} -X ${VERSION_PKG}.Date=${DATE}"
 
 # Linux amd64 and arm64 by default; override with PLATFORMS="linux/amd64 ...".
-PLATFORMS="${PLATFORMS:-linux/amd64 linux/arm64}"
+# An explicitly empty value builds none (no colon in the expansion).
+PLATFORMS="${PLATFORMS-linux/amd64 linux/arm64}"
+# bongo-import for every client OS; override with IMPORT_PLATFORMS="...".
+IMPORT_PLATFORMS="${IMPORT_PLATFORMS-linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64}"
 
-DIST="${REPO_ROOT}/dist"
+DIST="${DIST_DIR-${REPO_ROOT}/dist}"
+if [ -z "${DIST}" ] || [ "${DIST}" = "/" ]; then
+  echo "error: refusing to use '${DIST}' as the dist directory" >&2
+  exit 1
+fi
 rm -rf "${DIST}"
 mkdir -p "${DIST}"
 
-echo "Generating templ..."
-templ generate >/dev/null
+# Prefer the `zip` tool; fall back to python3's zipfile if it is not installed.
+make_zip() {
+  local name="$1"
+  if command -v zip >/dev/null 2>&1; then
+    ( cd "${DIST}" && zip -qr "${name}.zip" "${name}" )
+  elif command -v python3 >/dev/null 2>&1; then
+    ( cd "${DIST}" && python3 -m zipfile -c "${name}.zip" "${name}" )
+  else
+    echo "error: need either 'zip' or 'python3' to build the archive" >&2
+    exit 1
+  fi
+  rm -rf "${DIST}/${name}"
+  echo "  -> ${name}.zip"
+}
+
+# Only the server needs generated templ code; bongo-import does not.
+if [ -n "${PLATFORMS}" ]; then
+  echo "Generating templ..."
+  templ generate >/dev/null
+fi
 
 for platform in ${PLATFORMS}; do
   GOOS="${platform%/*}"
@@ -57,7 +86,6 @@ for platform in ${PLATFORMS}; do
   cp "${REPO_ROOT}/LICENSE"                  "${stage}/LICENSE"
   cp "${REPO_ROOT}/THIRD_PARTY_NOTICES.md"   "${stage}/THIRD_PARTY_NOTICES.md"
 
-  # Prefer the `zip` tool; fall back to python3's zipfile if it is not installed.
   # The README ships with deliberate placeholders. Building a release with them
   # still in it would hand testers a file telling them to contact
   # FEEDBACK_CONTACT_GOES_HERE, so fail loudly instead. Set ALLOW_PLACEHOLDER_README=1
@@ -72,16 +100,27 @@ for platform in ${PLATFORMS}; do
     echo "  WARNING: packaging with placeholder README (ALLOW_PLACEHOLDER_README=1)"
   fi
 
-  if command -v zip >/dev/null 2>&1; then
-    ( cd "${DIST}" && zip -qr "${name}.zip" "${name}" )
-  elif command -v python3 >/dev/null 2>&1; then
-    ( cd "${DIST}" && python3 -m zipfile -c "${name}.zip" "${name}" )
-  else
-    echo "error: need either 'zip' or 'python3' to build the archive" >&2
-    exit 1
-  fi
-  rm -rf "${stage}"
-  echo "  -> dist/${name}.zip"
+  make_zip "${name}"
+done
+
+for platform in ${IMPORT_PLATFORMS}; do
+  GOOS="${platform%/*}"
+  GOARCH="${platform#*/}"
+  name="bongo-import_${VERSION}_${GOOS}_${GOARCH}"
+  stage="${DIST}/${name}"
+  bin="bongo-import"
+  if [ "${GOOS}" = "windows" ]; then bin="bongo-import.exe"; fi
+  mkdir -p "${stage}"
+
+  echo "Building ${name}..."
+  CGO_ENABLED=0 GOOS="${GOOS}" GOARCH="${GOARCH}" \
+    go build -trimpath -ldflags "${LDFLAGS}" -o "${stage}/${bin}" ./cmd/bongo-import
+
+  cp "${REPO_ROOT}/LICENSE"                "${stage}/LICENSE"
+  cp "${REPO_ROOT}/THIRD_PARTY_NOTICES.md" "${stage}/THIRD_PARTY_NOTICES.md"
+  # The install section of the import guide doubles as the zip's README.
+  cp "${REPO_ROOT}/docs/importing.md"      "${stage}/README.md"
+  make_zip "${name}"
 done
 
 echo

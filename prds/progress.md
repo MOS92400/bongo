@@ -2220,3 +2220,8 @@ Asked about the tag, the operator reversed decision 21: both findings fixed firs
 
 - docs/compatibility.md (stable surfaces, not covered, metrics marking, upgrade path from v0.17.0, support window, downgrade unsupported with traps); links from install.md, deploy/README.md, SECURITY.md; doc test, mutation-checked. Review MINOR: control_addr format, calendar routes, migration-marker bullet, example path fixed before commit
 - PATTERN: [docs] A stability promise names only routes, commands and keys checked in the code; a wrong name becomes a 1.x obligation
+
+## 2026-12-17 — 58.5 US-C4: bongo-import on every client OS — DONE
+
+- package-release.sh builds bongo-import zips for linux, darwin, windows on amd64/arm64 (IMPORT_PLATFORMS, DIST_DIR); server zips unchanged; all in SHA256SUMS; importing.md install section per OS; TestPackageReleaseImportZips. Review MINOR: macOS xattr order and Windows Unblock-File fixed before commit. TestBulkLoadRate failed once at load average 27, passes alone
+- PATTERN: [testing] Throughput floors in unit tests trip when the machine is loaded; rerun alone before treating it as a regression

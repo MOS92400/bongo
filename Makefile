@@ -20,8 +20,10 @@ build: generate
 	go build -ldflags "$(BUILD_LDFLAGS)" -o $(BUILD_DIR)/$(IMPORT_BIN) ./cmd/bongo-import
 	go build -ldflags "$(BUILD_LDFLAGS)" -o $(BUILD_DIR)/bongo-update ./cmd/bongo-update
 
-## dist builds shareable standalone binary release zips (linux amd64 + arm64)
-## under dist/. Override targets with: make dist PLATFORMS="linux/amd64".
+## dist builds shareable standalone binary release zips under dist/:
+## server zips for linux amd64 + arm64, and bongo-import zips for linux, macOS and
+## windows on amd64 + arm64. Override with: make dist PLATFORMS="linux/amd64"
+## IMPORT_PLATFORMS="darwin/arm64" (either may be empty).
 dist:
 	scripts/package-release.sh
 
