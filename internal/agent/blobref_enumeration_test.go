@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"log/slog"
@@ -304,7 +305,7 @@ func TestReferenceSetCoversEveryPinningField(t *testing.T) {
 		t.Fatal("no pinning fields were populated; this test would pass vacuously")
 	}
 
-	ref, err := collectReferencedBlobs(ps, spool)
+	ref, err := collectReferencedBlobs(context.Background(), ps, spool)
 	if err != nil {
 		t.Fatalf("collectReferencedBlobs: %v", err)
 	}

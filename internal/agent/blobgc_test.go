@@ -83,7 +83,7 @@ func TestCollectReferencedBlobs(t *testing.T) {
 		t.Fatalf("Set queue: %v", err)
 	}
 
-	ref, err := collectReferencedBlobs(ps, nil)
+	ref, err := collectReferencedBlobs(context.Background(), ps, nil)
 	if err != nil {
 		t.Fatalf("collectReferencedBlobs: %v", err)
 	}
@@ -135,7 +135,7 @@ func TestCollectReferencedBlobsCountsSpoolEnvelopes(t *testing.T) {
 		_ = i
 	}
 
-	ref, err := collectReferencedBlobs(ps, spool)
+	ref, err := collectReferencedBlobs(context.Background(), ps, spool)
 	if err != nil {
 		t.Fatalf("collectReferencedBlobs: %v", err)
 	}
@@ -172,7 +172,7 @@ func TestCollectReferencedBlobsSurfacesSpoolReadFailure(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = osChmod(dir+"/spool/quarantine", 0o750) })
 
-	if _, err := collectReferencedBlobs(ps, spool); err == nil {
+	if _, err := collectReferencedBlobs(context.Background(), ps, spool); err == nil {
 		t.Error("an unreadable spool directory produced no error; the sweep would run " +
 			"against an incomplete reference set and delete live mail")
 	}
@@ -299,7 +299,7 @@ func TestRevalidateSweepCandidatesSparesNewlyReferencedBlob(t *testing.T) {
 		t.Fatalf("Set mail: %v", err)
 	}
 
-	survivors, spared, err := revalidateSweepCandidates(ps, nil, toDelete)
+	survivors, spared, err := revalidateSweepCandidates(context.Background(), ps, nil, toDelete)
 	if err != nil {
 		t.Fatalf("revalidateSweepCandidates: %v", err)
 	}
@@ -337,7 +337,7 @@ func TestRevalidateSweepCandidatesStillDeletesUnreferencedBlob(t *testing.T) {
 		t.Fatalf("Chtimes: %v", err)
 	}
 
-	survivors, spared, err := revalidateSweepCandidates(ps, nil, []string{hash})
+	survivors, spared, err := revalidateSweepCandidates(context.Background(), ps, nil, []string{hash})
 	if err != nil {
 		t.Fatalf("revalidateSweepCandidates: %v", err)
 	}
@@ -370,7 +370,7 @@ func TestRevalidateSweepCandidatesSkipsScanWhenNothingToDelete(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = osChmod(dir+"/spool/quarantine", 0o750) })
 
-	survivors, spared, err := revalidateSweepCandidates(ps, spool, nil)
+	survivors, spared, err := revalidateSweepCandidates(context.Background(), ps, spool, nil)
 	if err != nil {
 		t.Fatalf("revalidateSweepCandidates with nothing to delete must not scan (and so cannot fail), got: %v", err)
 	}
@@ -400,7 +400,7 @@ func TestRevalidateSweepCandidatesFailedScanDeletesNothing(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = osChmod(dir+"/spool/quarantine", 0o750) })
 
-	survivors, spared, err := revalidateSweepCandidates(ps, spool, []string{"some-candidate-hash"})
+	survivors, spared, err := revalidateSweepCandidates(context.Background(), ps, spool, []string{"some-candidate-hash"})
 	if err == nil {
 		t.Fatal("expected an error from an unreadable spool directory")
 	}
@@ -462,7 +462,7 @@ func TestDeleteSweptBlobsSparesReferencedCandidate(t *testing.T) {
 		t.Fatalf("Set mail: %v", err)
 	}
 
-	deleted, spared, err := a.deleteSweptBlobs([]string{hash}, time.Now().Add(time.Minute), false)
+	deleted, spared, err := a.deleteSweptBlobs(context.Background(), []string{hash}, time.Now().Add(time.Minute), false)
 	if err != nil {
 		t.Fatalf("deleteSweptBlobs: %v", err)
 	}
@@ -490,7 +490,7 @@ func TestDeleteSweptBlobsStillDeletesUnreferenced(t *testing.T) {
 		t.Fatalf("Put: %v", err)
 	}
 
-	deleted, spared, err := a.deleteSweptBlobs([]string{hash}, time.Now().Add(time.Minute), false)
+	deleted, spared, err := a.deleteSweptBlobs(context.Background(), []string{hash}, time.Now().Add(time.Minute), false)
 	if err != nil {
 		t.Fatalf("deleteSweptBlobs: %v", err)
 	}
@@ -526,7 +526,7 @@ func TestDeleteSweptBlobsDryRunStillRevalidates(t *testing.T) {
 		t.Fatalf("Set mail: %v", err)
 	}
 
-	deleted, spared, err := a.deleteSweptBlobs([]string{hash}, time.Now().Add(time.Minute), true)
+	deleted, spared, err := a.deleteSweptBlobs(context.Background(), []string{hash}, time.Now().Add(time.Minute), true)
 	if err != nil {
 		t.Fatalf("deleteSweptBlobs: %v", err)
 	}
@@ -565,7 +565,7 @@ func TestDeleteSweptBlobsSkipsScanWhenNothingToDelete(t *testing.T) {
 
 	a := &Agent{Blobs: blobs, Store: ps, Spool: spool, logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
 
-	deleted, spared, err := a.deleteSweptBlobs(nil, time.Now().Add(time.Minute), false)
+	deleted, spared, err := a.deleteSweptBlobs(context.Background(), nil, time.Now().Add(time.Minute), false)
 	if err != nil {
 		t.Fatalf("deleteSweptBlobs with nothing to delete must not scan (and so cannot fail), got: %v", err)
 	}
@@ -605,7 +605,7 @@ func TestDeleteSweptBlobsFailedRevalidationDeletesNothing(t *testing.T) {
 
 	a := &Agent{Blobs: blobs, Store: ps, Spool: spool, logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
 
-	deleted, spared, err := a.deleteSweptBlobs([]string{hash}, time.Now().Add(time.Minute), false)
+	deleted, spared, err := a.deleteSweptBlobs(context.Background(), []string{hash}, time.Now().Add(time.Minute), false)
 	if err == nil {
 		t.Fatal("expected an error from an unreadable spool directory")
 	}
@@ -648,7 +648,7 @@ func TestDryRunDeletesNothing(t *testing.T) {
 		hashes = append(hashes, h)
 	}
 
-	deleted, _, err := a.deleteSweptBlobs(hashes, time.Now().Add(time.Minute), true)
+	deleted, _, err := a.deleteSweptBlobs(context.Background(), hashes, time.Now().Add(time.Minute), true)
 	if err != nil {
 		t.Fatalf("deleteSweptBlobs: %v", err)
 	}
@@ -676,7 +676,7 @@ func TestNonDryRunDeletes(t *testing.T) {
 		t.Fatalf("Put: %v", err)
 	}
 
-	deleted, _, err := a.deleteSweptBlobs([]string{h}, time.Now().Add(time.Minute), false)
+	deleted, _, err := a.deleteSweptBlobs(context.Background(), []string{h}, time.Now().Add(time.Minute), false)
 	if err != nil {
 		t.Fatalf("deleteSweptBlobs: %v", err)
 	}
@@ -861,7 +861,7 @@ func TestBlobGCFailureAndModeChangeReset(t *testing.T) {
 		}
 		t.Cleanup(func() { _ = osChmod(quarantineDir, 0o750) })
 
-		got := a.sweepOrphanedBlobs(map[string]bool{"stale-candidate": true}, time.Hour, false)
+		got := a.sweepOrphanedBlobs(context.Background(), map[string]bool{"stale-candidate": true}, time.Hour, false)
 		if len(got) != 0 {
 			t.Fatalf("candidate set after a failed collectReferencedBlobs = %v, want empty: "+
 				"a failed pass must not carry stale evidence forward", got)
@@ -878,7 +878,7 @@ func TestBlobGCFailureAndModeChangeReset(t *testing.T) {
 		}
 		t.Cleanup(func() { _ = osChmod(blobsDir, 0o750) })
 
-		got := a.sweepOrphanedBlobs(map[string]bool{"stale-candidate": true}, time.Hour, false)
+		got := a.sweepOrphanedBlobs(context.Background(), map[string]bool{"stale-candidate": true}, time.Hour, false)
 		if len(got) != 0 {
 			t.Fatalf("candidate set after a failed Blobs.List = %v, want empty: "+
 				"a failed pass must not carry stale evidence forward", got)
@@ -901,7 +901,7 @@ func TestBlobGCFailureAndModeChangeReset(t *testing.T) {
 		}
 
 		// Pass 1: successful, unreferenced and old -> first-sighting candidate.
-		prev := a.sweepOrphanedBlobs(map[string]bool{}, time.Hour, false)
+		prev := a.sweepOrphanedBlobs(context.Background(), map[string]bool{}, time.Hour, false)
 		if !prev[hash] {
 			t.Fatalf("blob should be a candidate after the first successful pass, got %v", prev)
 		}
@@ -915,7 +915,7 @@ func TestBlobGCFailureAndModeChangeReset(t *testing.T) {
 		if err := osChmod(quarantineDir, 0o000); err != nil {
 			t.Skipf("cannot chmod spool dir (running as root?): %v", err)
 		}
-		prev = a.sweepOrphanedBlobs(prev, time.Hour, false)
+		prev = a.sweepOrphanedBlobs(context.Background(), prev, time.Hour, false)
 		if err := osChmod(quarantineDir, 0o750); err != nil {
 			t.Fatalf("restoring spool dir permissions: %v", err)
 		}
@@ -926,7 +926,7 @@ func TestBlobGCFailureAndModeChangeReset(t *testing.T) {
 		// Pass 3: first successful pass after the failure. Without a fresh
 		// confirmation this must NOT delete -- the failed pass must cost a
 		// full grace interval, not zero.
-		prev = a.sweepOrphanedBlobs(prev, time.Hour, false)
+		prev = a.sweepOrphanedBlobs(context.Background(), prev, time.Hour, false)
 		if !a.Blobs.Exists(hash) {
 			t.Fatal("blob was deleted on the first pass after a failure, using stale " +
 				"pre-failure evidence with no fresh confirmation -- this is exactly the " +
@@ -942,7 +942,7 @@ func TestBlobGCFailureAndModeChangeReset(t *testing.T) {
 		// while silently disabling the GC. The return is not threaded
 		// anywhere: this is the last pass, and the assertion below reads the
 		// blob store, not the candidate set.
-		a.sweepOrphanedBlobs(prev, time.Hour, false)
+		a.sweepOrphanedBlobs(context.Background(), prev, time.Hour, false)
 		if a.Blobs.Exists(hash) {
 			t.Fatal("blob should be deleted after two fresh consecutive confirmations post-failure")
 		}
@@ -973,14 +973,14 @@ func TestBlobGCFailureAndModeChangeReset(t *testing.T) {
 		prevMode := a.Config.Storage.BlobGCMode() // "dryrun"
 
 		// Pass 1 under dryrun: first sighting.
-		prev, prevMode = a.blobGCPass(prev, prevMode, time.Hour)
+		prev, prevMode = a.blobGCPass(context.Background(), prev, prevMode, time.Hour)
 		if !prev[hash] {
 			t.Fatalf("blob should be a first-sighting candidate, got %v", prev)
 		}
 
 		// Pass 2 under dryrun: second sighting -- would delete, but dryrun
 		// never does.
-		prev, prevMode = a.blobGCPass(prev, prevMode, time.Hour)
+		prev, prevMode = a.blobGCPass(context.Background(), prev, prevMode, time.Hour)
 		if !a.Blobs.Exists(hash) {
 			t.Fatal("dryrun must never delete")
 		}
@@ -999,7 +999,7 @@ func TestBlobGCFailureAndModeChangeReset(t *testing.T) {
 
 		// Pass 3: first pass under "on". Without the reset this deletes
 		// immediately, using a candidate confirmed only under dryrun.
-		prev, prevMode = a.blobGCPass(prev, prevMode, time.Hour)
+		prev, prevMode = a.blobGCPass(context.Background(), prev, prevMode, time.Hour)
 		if !a.Blobs.Exists(hash) {
 			t.Fatal("blob was deleted on the first pass after switching to \"on\": a dryrun-only " +
 				"confirmation was carried across the mode change with no fresh confirmation")
@@ -1011,7 +1011,7 @@ func TestBlobGCFailureAndModeChangeReset(t *testing.T) {
 		// Pass 4: second consecutive good pass under "on" -- now it deletes.
 		// Control: without this, the reset could be permanently disabling
 		// deletion instead of correctly gating it.
-		_, _ = a.blobGCPass(prev, prevMode, time.Hour)
+		_, _ = a.blobGCPass(context.Background(), prev, prevMode, time.Hour)
 		if a.Blobs.Exists(hash) {
 			t.Fatal("blob was never deleted after two fresh confirmations under \"on\": the " +
 				"mode-change reset must not permanently disable deletion")
@@ -1055,7 +1055,7 @@ func TestBlobGCFailureAndModeChangeReset(t *testing.T) {
 		// blobs that a second pass will delete.
 		walk := func() (count int, total int64, orphans int) {
 			t.Helper()
-			ref, err := collectReferencedBlobs(a.Store, a.Spool)
+			ref, err := collectReferencedBlobs(context.Background(), a.Store, a.Spool)
 			if err != nil {
 				t.Fatalf("collectReferencedBlobs: %v", err)
 			}
@@ -1089,7 +1089,7 @@ func TestBlobGCFailureAndModeChangeReset(t *testing.T) {
 		deleted0 := testutil.ToFloat64(observability.BlobGCDeleted)
 		passes0 := histogramSampleCount(t, "bongo_blob_gc_pass_seconds")
 
-		prev := a.sweepOrphanedBlobs(map[string]bool{}, time.Hour, false)
+		prev := a.sweepOrphanedBlobs(context.Background(), map[string]bool{}, time.Hour, false)
 		c, b, r := gauges()
 		if c != float64(count) || b != float64(size) || r != 2 {
 			t.Errorf("after pass 1: count=%v bytes=%v referenced=%v, want %d %d 2", c, b, r, count, size)
@@ -1098,7 +1098,7 @@ func TestBlobGCFailureAndModeChangeReset(t *testing.T) {
 			t.Errorf("pass 1 deleted %v, want 0 (first sighting)", got)
 		}
 
-		a.sweepOrphanedBlobs(prev, time.Hour, false)
+		a.sweepOrphanedBlobs(context.Background(), prev, time.Hour, false)
 		c, b, _ = gauges()
 		if c != float64(count) || b != float64(size) {
 			t.Errorf("after pass 2: count=%v bytes=%v, want the pre-deletion listing %d %d", c, b, count, size)
@@ -1107,7 +1107,7 @@ func TestBlobGCFailureAndModeChangeReset(t *testing.T) {
 			t.Errorf("pass 2 deleted %v, want %d", got, orphans)
 		}
 
-		a.sweepOrphanedBlobs(map[string]bool{}, time.Hour, false)
+		a.sweepOrphanedBlobs(context.Background(), map[string]bool{}, time.Hour, false)
 		if c, _, _ = gauges(); c != float64(count-orphans) {
 			t.Errorf("after pass 3: count=%v, want %d", c, count-orphans)
 		}
@@ -1250,7 +1250,7 @@ func TestCollectReferencedBlobsCountsQueueAttachments(t *testing.T) {
 		}
 	}
 
-	ref, err := collectReferencedBlobs(ps, nil)
+	ref, err := collectReferencedBlobs(context.Background(), ps, nil)
 	if err != nil {
 		t.Fatalf("collectReferencedBlobs: %v", err)
 	}
@@ -1331,7 +1331,7 @@ func TestCollectReferencedBlobsIgnoresMailboxNamedMail(t *testing.T) {
 		t.Fatalf("Set mail: %v", err)
 	}
 
-	ref, err := collectReferencedBlobs(ps, nil)
+	ref, err := collectReferencedBlobs(context.Background(), ps, nil)
 	if err != nil {
 		t.Fatalf("collectReferencedBlobs returned an error for a mailbox named "+
 			"\"mail\": %v -- this is the user-triggerable DoS the structural filter "+
@@ -1364,7 +1364,7 @@ func TestCollectReferencedBlobsSurfacesMailUnmarshalFailure(t *testing.T) {
 		t.Fatalf("Set corrupt mail meta: %v", err)
 	}
 
-	_, err = collectReferencedBlobs(ps, nil)
+	_, err = collectReferencedBlobs(context.Background(), ps, nil)
 	if err == nil {
 		t.Fatal("a corrupt MailMeta value produced no error; the reference set silently " +
 			"under-counted, and the difference is whether live mail gets deleted")
@@ -1391,7 +1391,7 @@ func TestCollectReferencedBlobsSurfacesQueueUnmarshalFailure(t *testing.T) {
 		t.Fatalf("Set corrupt queue entry: %v", err)
 	}
 
-	_, err = collectReferencedBlobs(ps, nil)
+	_, err = collectReferencedBlobs(context.Background(), ps, nil)
 	if err == nil {
 		t.Fatal("a corrupt OutboundMessage value produced no error; the reference set " +
 			"silently under-counted, and the difference is whether live outbound mail " +
@@ -1450,7 +1450,7 @@ func TestSweepOrphanedBlobsAbortsOnMailUnmarshalFailure(t *testing.T) {
 		t.Fatalf("Set corrupt mail meta: %v", err)
 	}
 
-	got := a.sweepOrphanedBlobs(map[string]bool{"stale-candidate": true}, time.Hour, false)
+	got := a.sweepOrphanedBlobs(context.Background(), map[string]bool{"stale-candidate": true}, time.Hour, false)
 	if len(got) != 0 {
 		t.Errorf("candidate set after an aborted pass = %v, want empty", got)
 	}
@@ -1510,7 +1510,7 @@ func TestSweepCandidatesAreLoggedIndividually(t *testing.T) {
 				hashes = append(hashes, h)
 			}
 
-			deleted, spared, err := a.deleteSweptBlobs(hashes, time.Now().Add(time.Minute), tc.dryRun)
+			deleted, spared, err := a.deleteSweptBlobs(context.Background(), hashes, time.Now().Add(time.Minute), tc.dryRun)
 			if err != nil {
 				t.Fatalf("deleteSweptBlobs: %v", err)
 			}
@@ -1578,7 +1578,7 @@ func TestSweepCandidateLogSurvivesAStatFailure(t *testing.T) {
 	// A well-formed hash that names no file on disk: stat fails, but the
 	// candidate must still be recorded.
 	missing := strings.Repeat("ab", 32)
-	if _, _, err := a.deleteSweptBlobs([]string{missing}, time.Now().Add(time.Minute), true); err != nil {
+	if _, _, err := a.deleteSweptBlobs(context.Background(), []string{missing}, time.Now().Add(time.Minute), true); err != nil {
 		t.Fatalf("deleteSweptBlobs: %v", err)
 	}
 
@@ -1654,7 +1654,7 @@ func TestCollectSpoolBlobsSurvivesABackwardMove(t *testing.T) {
 	}
 
 	ref := map[string]bool{}
-	if err := collectSpoolBlobs(m, ref); err != nil {
+	if err := collectSpoolBlobs(context.Background(), m, ref); err != nil {
 		t.Fatalf("collectSpoolBlobs: %v", err)
 	}
 
@@ -1727,7 +1727,7 @@ func TestCollectSpoolBlobsAbortsOnReadFailureInEitherPass(t *testing.T) {
 				contents:   map[string][]*bongov1.QueueEnvelope{},
 				failOnCall: tc.call,
 			}
-			if err := collectSpoolBlobs(m, map[string]bool{}); err == nil {
+			if err := collectSpoolBlobs(context.Background(), m, map[string]bool{}); err == nil {
 				t.Error("a spool read failure was swallowed; an under-reported reference set " +
 					"is indistinguishable from an empty one, and the sweep would delete on it")
 			}

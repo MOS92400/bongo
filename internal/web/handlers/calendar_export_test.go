@@ -262,3 +262,22 @@ func TestExportSkipsUnreferencedZonesAndPutsZonesFirst(t *testing.T) {
 		t.Errorf("VTIMEZONE must precede the first VEVENT (zone at %d, event at %d):\n%s", lastZone, firstEvent, ics)
 	}
 }
+
+// TestExportEmptyCalendar checks that a user with no events gets a valid empty
+// calendar, not a 500 from the encoder.
+func TestExportEmptyCalendar(t *testing.T) {
+	env := newQuotaEnv(t)
+	h := NewCalendarHandler(env.events, env.calendars, nil)
+	w := httptest.NewRecorder()
+	h.ExportCalendar(w, withUserContext(httptest.NewRequest(http.MethodGet, "/calendar/export", nil), quotaUser, quotaEmail))
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d: %s", w.Code, w.Body.String())
+	}
+	if ct := w.Header().Get("Content-Type"); ct != "text/calendar" {
+		t.Errorf("Content-Type = %q", ct)
+	}
+	body := strings.TrimSpace(w.Body.String())
+	if !strings.HasPrefix(body, "BEGIN:VCALENDAR") || !strings.Contains(body, "VERSION:2.0") || !strings.HasSuffix(body, "END:VCALENDAR") {
+		t.Errorf("not a valid empty calendar: %q", body)
+	}
+}

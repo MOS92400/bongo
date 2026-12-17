@@ -636,6 +636,13 @@ func NewAgent(cfg *config.Config, logger *slog.Logger) (*Agent, error) {
 	a.Blobs = blobStore
 	logger.Info("blob store opened", "dir", filepath.Join(dataDir, "blobs"), "compress", cfg.Storage.CompressBlobs)
 
+	// Which index directories exist is read before the managers below create
+	// them; the derived-index check needs to know a restore left them out.
+	missingIndexDirs, err := cluster.MissingIndexDirs(dataDir)
+	if err != nil {
+		return nil, fmt.Errorf("checking index directories: %w", errors.Join(err, pebbleStore.Close()))
+	}
+
 	// Open metadata manager (per-user SQLite + system.db).
 	metaMgr, err := store.NewMetadataManager(dataDir, store.WithMaxOpen(cfg.Storage.MaxOpenUserDBs))
 	if err != nil {
@@ -687,7 +694,7 @@ func NewAgent(cfg *config.Config, logger *slog.Logger) (*Agent, error) {
 		// cluster.DerivedIndexMarkerName), and it knows whether a snapshot
 		// restore will do that rebuild anyway.
 		raftNode, err := cluster.NewRaftNode(cfg, pebbleStore, blobStore, metaMgr, logger,
-			cluster.WithDerivedIndexCheck(dataDir, searchMgr))
+			cluster.WithDerivedIndexCheck(dataDir, searchMgr, missingIndexDirs))
 		if err != nil {
 			closeErr := errors.Join(searchMgr.Close(), metaMgr.Close(), pebbleStore.Close())
 			return nil, fmt.Errorf("creating raft node: %w", errors.Join(err, closeErr))
@@ -3189,9 +3196,18 @@ func (a *Agent) runOrphanGC(ctx context.Context, interval, minAge time.Duration)
 			// immediately before deletion. Do not split these onto separate
 			// timers without a reason this list does not already cover.
 			prevMail = a.sweepOrphanedMail(prevMail, minAge)
+			if ctx.Err() != nil {
+				return
+			}
 			prevUsers = a.sweepOrphanedUsers(prevUsers)
 			prevGhosts = a.sweepGhostUserTrees(prevGhosts)
-			prevBlobs, prevBlobMode = a.blobGCPass(prevBlobs, prevBlobMode, minAge)
+			if ctx.Err() != nil {
+				return
+			}
+			prevBlobs, prevBlobMode = a.blobGCPass(ctx, prevBlobs, prevBlobMode, minAge)
+			if ctx.Err() != nil {
+				return
+			}
 			a.sweepSendLogs(time.Now(), store.SendLogTTL)
 			a.sweepVacationSent(time.Now(), store.VacationSentTTL)
 			a.sweepReminderSent(time.Now(), store.ReminderSentTTL)
@@ -3210,7 +3226,7 @@ func (a *Agent) runOrphanGC(ctx context.Context, interval, minAge time.Duration)
 // sweeps before it, so the mode-change reset is exercised by calling this
 // directly and threading state across calls -- the same way those sweeps are
 // tested -- rather than only by driving the real ticker.
-func (a *Agent) blobGCPass(prev map[string]bool, prevMode string, minAge time.Duration) (current map[string]bool, mode string) {
+func (a *Agent) blobGCPass(ctx context.Context, prev map[string]bool, prevMode string, minAge time.Duration) (current map[string]bool, mode string) {
 	mode = a.Config.Storage.BlobGCMode()
 	prev = blobGCCandidatesAcrossModeChange(prev, mode, prevMode)
 	if mode == "off" {
@@ -3218,7 +3234,7 @@ func (a *Agent) blobGCPass(prev map[string]bool, prevMode string, minAge time.Du
 	}
 	// Blob GC is opt-in: off by default, with a dry-run mode to validate
 	// before it ever deletes.
-	return a.sweepOrphanedBlobs(prev, minAge, mode == "dryrun"), mode
+	return a.sweepOrphanedBlobs(ctx, prev, minAge, mode == "dryrun"), mode
 }
 
 // blobGCCandidatesAcrossModeChange discards the candidate set carried from
@@ -3258,14 +3274,34 @@ func blobGCCandidatesAcrossModeChange(prev map[string]bool, mode, prevMode strin
 //
 // spool may be nil on roles that do not run a pipeline; the Pebble half of the
 // scan still applies.
-func collectReferencedBlobs(ps *store.PebbleStore, spool *pipeline.SpoolStore) (map[string]bool, error) {
+func collectReferencedBlobs(ctx context.Context, ps *store.PebbleStore, spool *pipeline.SpoolStore) (map[string]bool, error) {
 	ref := map[string]bool{}
+	scanned := 0
+	// A cancelled scan is an error, never a smaller set: an incomplete
+	// reference set would make the sweep reclaim blobs that are still used.
+	cancelled := func() error {
+		scanned++
+		if scanned%referenceScanCtxEvery != 0 {
+			return nil
+		}
+		if err := ctx.Err(); err != nil {
+			return fmt.Errorf("collecting references cancelled: %w", err)
+		}
+		return nil
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("collecting references cancelled: %w", err)
+	}
 
 	mailIter, err := ps.PrefixScan([]byte("/user/"))
 	if err != nil {
 		return nil, fmt.Errorf("scanning mail: %w", err)
 	}
 	for mailIter.Next() {
+		if err := cancelled(); err != nil {
+			_ = mailIter.Close() // best-effort: we are already returning an error
+			return nil, err
+		}
 		key := mailIter.Key()
 		if _, _, ok := store.ParseMailMetaKey(key); !ok {
 			continue
@@ -3301,6 +3337,10 @@ func collectReferencedBlobs(ps *store.PebbleStore, spool *pipeline.SpoolStore) (
 			return nil, fmt.Errorf("scanning %s: %w", prefix, err)
 		}
 		for qIter.Next() {
+			if err := cancelled(); err != nil {
+				_ = qIter.Close() // best-effort: we are already returning an error
+				return nil, err
+			}
 			key := qIter.Key()
 			val, err := qIter.Value()
 			if err != nil {
@@ -3341,7 +3381,7 @@ func collectReferencedBlobs(ps *store.PebbleStore, spool *pipeline.SpoolStore) (
 	// an interface parameter yields a NON-nil interface, so passing it through
 	// would turn "no spool on this role" into a nil dereference.
 	if spool != nil {
-		if err := collectSpoolBlobs(spool, ref); err != nil {
+		if err := collectSpoolBlobs(ctx, spool, ref); err != nil {
 			return nil, err
 		}
 	}
@@ -3365,6 +3405,10 @@ type spoolLister interface {
 // just as wrong to reclaim. deliver/ stays although this binary never writes
 // to it: an older binary did, and the startup sweep is not the GC's guarantee.
 var spoolScanDirs = []string{"incoming", "processing", "deliver", "quarantine", "error"}
+
+// referenceScanCtxEvery is how many Pebble keys the reference scan reads
+// between checks of its context.
+const referenceScanCtxEvery = 1024
 
 // spoolScanPasses is 2 deliberately. See collectSpoolBlobs.
 const spoolScanPasses = 2
@@ -3411,9 +3455,12 @@ const spoolScanPasses = 2
 // -- replicate spool state, restrict GC to blobs the leader can account for,
 // or gate GC on single-node -- not a patch, and it belongs with the wider
 // multi-node work in backlog B7.
-func collectSpoolBlobs(spool spoolLister, ref map[string]bool) error {
+func collectSpoolBlobs(ctx context.Context, spool spoolLister, ref map[string]bool) error {
 	for pass := range spoolScanPasses {
 		for _, dir := range spoolScanDirs {
+			if err := ctx.Err(); err != nil {
+				return fmt.Errorf("scanning spool cancelled: %w", err)
+			}
 			envs, err := spool.List(dir)
 			if err != nil {
 				return fmt.Errorf("scanning spool %s (pass %d of %d): %w",
@@ -3556,11 +3603,11 @@ func reconfirmSweep(toDelete []string, fresh map[string]bool) (survivors, spared
 // Split out of deleteSweptBlobs, like collectReferencedBlobs itself, so the
 // re-validation barrier is testable against a real PebbleStore/SpoolStore
 // without standing up a Raft leader.
-func revalidateSweepCandidates(ps *store.PebbleStore, spool *pipeline.SpoolStore, toDelete []string) (survivors, spared []string, err error) {
+func revalidateSweepCandidates(ctx context.Context, ps *store.PebbleStore, spool *pipeline.SpoolStore, toDelete []string) (survivors, spared []string, err error) {
 	if len(toDelete) == 0 {
 		return nil, nil, nil
 	}
-	fresh, err := collectReferencedBlobs(ps, spool)
+	fresh, err := collectReferencedBlobs(ctx, ps, spool)
 	if err != nil {
 		return nil, nil, fmt.Errorf("re-validating sweep candidates: %w", err)
 	}
@@ -3610,12 +3657,17 @@ func revalidateSweepCandidates(ps *store.PebbleStore, spool *pipeline.SpoolStore
 // to when the GC has to be made safe in a hurry. If it ever deleted, the one
 // control people reach for when they do not trust the sweep would be the
 // destructive one -- and the summary line would still say dry_run=true.
-func (a *Agent) deleteSweptBlobs(toDelete []string, cutoff time.Time, dryRun bool) (deleted int, spared []string, err error) {
-	survivors, spared, err := revalidateSweepCandidates(a.Store, a.Spool, toDelete)
+func (a *Agent) deleteSweptBlobs(ctx context.Context, toDelete []string, cutoff time.Time, dryRun bool) (deleted int, spared []string, err error) {
+	survivors, spared, err := revalidateSweepCandidates(ctx, a.Store, a.Spool, toDelete)
 	if err != nil {
 		return 0, nil, fmt.Errorf("re-validating before delete: %w", err)
 	}
 	for _, h := range survivors {
+		// Stopping partway is safe: every survivor was re-validated, and the
+		// rest are only candidates again on a later pass.
+		if err := ctx.Err(); err != nil {
+			return deleted, spared, nil
+		}
 		if dryRun {
 			// Mirror the real pass: a blob touched since the plan is spared.
 			if mt, err := a.Blobs.ModTime(h); err == nil && mt.After(cutoff) {
@@ -3646,13 +3698,16 @@ func (a *Agent) deleteSweptBlobs(toDelete []string, cutoff time.Time, dryRun boo
 // than minAge. deleteSweptBlobs re-checks candidates against a fresh reference
 // scan immediately before deleting (or, in dryrun, before reporting them), so a
 // reference created during the pass cannot be missed. Leader-only.
-func (a *Agent) sweepOrphanedBlobs(prev map[string]bool, minAge time.Duration, dryRun bool) map[string]bool {
+func (a *Agent) sweepOrphanedBlobs(ctx context.Context, prev map[string]bool, minAge time.Duration, dryRun bool) map[string]bool {
 	if a.Raft == nil || !a.IsLeader() || a.Blobs == nil || a.Store == nil {
 		return map[string]bool{}
 	}
 	start := time.Now()
-	referenced, err := collectReferencedBlobs(a.Store, a.Spool)
+	referenced, err := collectReferencedBlobs(ctx, a.Store, a.Spool)
 	if err != nil {
+		if ctx.Err() != nil {
+			return map[string]bool{} // shutting down: nothing was swept
+		}
 		a.logger.Warn("blob-gc: collecting references failed", "error", err)
 		// Discard the candidate set rather than carrying it forward, matching
 		// the non-leader early-return above. The two failure modes are not
@@ -3674,7 +3729,7 @@ func (a *Agent) sweepOrphanedBlobs(prev map[string]bool, minAge time.Duration, d
 	var toDelete []string
 	var stored int
 	var totalBytes int64
-	if err := a.Blobs.Walk(context.Background(), func(b store.BlobInfo) error {
+	if err := a.Blobs.Walk(ctx, func(b store.BlobInfo) error {
 		stored++
 		totalBytes += b.Size
 		toDelete = planBlobCandidate(b.Hash, b.ModTime, referenced, prev, cutoff, current, toDelete)
@@ -3683,8 +3738,16 @@ func (a *Agent) sweepOrphanedBlobs(prev map[string]bool, minAge time.Duration, d
 		}
 		return nil
 	}); err != nil {
+		if ctx.Err() != nil {
+			return map[string]bool{} // shutting down: nothing was swept
+		}
 		a.logger.Warn("blob-gc: listing blobs failed", "error", err)
 		// Same reasoning as the collectReferencedBlobs failure above.
+		return map[string]bool{}
+	}
+	// A walk cut short by shutdown may return nil, so check explicitly: its
+	// partial candidate set must never reach the delete step.
+	if ctx.Err() != nil {
 		return map[string]bool{}
 	}
 	// The gauges describe the store as walked, before this pass deletes
@@ -3701,7 +3764,14 @@ func (a *Agent) sweepOrphanedBlobs(prev map[string]bool, minAge time.Duration, d
 	if a.blobSweepBeforeDelete != nil {
 		a.blobSweepBeforeDelete()
 	}
-	deleted, spared, err := a.deleteSweptBlobs(toDelete, cutoff, dryRun)
+	if ctx.Err() != nil {
+		return map[string]bool{}
+	}
+	deleted, spared, err := a.deleteSweptBlobs(ctx, toDelete, cutoff, dryRun)
+	if ctx.Err() != nil {
+		// A shutdown, not a scan problem: nothing more is deleted.
+		return map[string]bool{}
+	}
 	if err != nil {
 		a.logger.Warn("blob-gc: re-validation scan failed, deleting nothing this pass",
 			"error", err, "candidates", candidates)

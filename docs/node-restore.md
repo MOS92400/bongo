@@ -114,9 +114,9 @@ Copy these separately from the archive and store them as carefully.
 - When the indexes or the marker are missing, the start rebuilds both from Pebble
   and the blobs before any listener opens (log line `fsm: derived indexes
   rebuilt`). A large mailbox makes this take a while.
-- If you restore only `pebble/` and `blobs/`, delete
-  `derived-indexes.clean` from the restored directory. A marker next to missing
-  indexes is not detected and the web lists and search come back empty.
+- If you restore only `pebble/` and `blobs/`, the start notices that the
+  `metadata/` or `search/` directory is missing and rebuilds even when a current
+  `derived-indexes.clean` is present. Deleting the marker as well is harmless.
 
 ## Check the restore
 

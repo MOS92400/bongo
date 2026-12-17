@@ -1284,17 +1284,17 @@ func (h *CalendarHandler) ExportCalendar(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	cal := buildCalendarICS(events, nil, nil)
-
-	var buf bytes.Buffer
-	if err := ical.NewEncoder(&buf).Encode(cal); err != nil {
+	// ExportCalendarICS writes a valid empty calendar for a user with no
+	// events, which the encoder alone refuses. Events only: no tasks.
+	body, err := ExportCalendarICS(events, nil)
+	if err != nil {
 		http.Error(w, "failed to encode calendar", http.StatusInternalServerError)
 		return
 	}
 
 	w.Header().Set("Content-Type", "text/calendar")
 	w.Header().Set("Content-Disposition", `attachment; filename="calendar.ics"`)
-	if _, err := w.Write(buf.Bytes()); err != nil {
+	if _, err := w.Write(body); err != nil {
 		return
 	}
 }

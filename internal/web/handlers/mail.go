@@ -927,7 +927,7 @@ func (h *MailHandler) BulkAction(w http.ResponseWriter, r *http.Request) {
 // "targets" and bare "uids" are not read. expandThreads makes a delete take the
 // whole thread of each selected message, which suits a thread-grouped list; a
 // list with one row per message passes false so only the selected rows go. The
-// mailbox argument is logged, so it must never carry user-typed text.
+// mailbox argument is never logged: a folder name is user data.
 func (h *MailHandler) bulkAction(w http.ResponseWriter, r *http.Request, mailbox string, targetsOnly, expandThreads bool) {
 	userID, _ := middleware.UserFromContext(r.Context())
 
@@ -947,7 +947,7 @@ func (h *MailHandler) bulkAction(w http.ResponseWriter, r *http.Request, mailbox
 		return
 	}
 
-	h.logger.Info("web: bulk action", "action", req.action, "mailbox", mailbox, "user", userID, "count", count, "changed", changed)
+	h.logger.Info("web: bulk action", "action", req.action, "user", userID, "count", count, "changed", changed)
 	w.WriteHeader(http.StatusOK)
 }
 
@@ -1044,7 +1044,7 @@ func (h *MailHandler) applyBulk(userID string, sources []bulkMessageTarget, requ
 				break
 			}
 			if err := h.mailboxes.MoveMessage(userID, targetMailbox, uid, archiveMailbox); err != nil {
-				h.logger.Warn("web: bulk archive failed", "mailbox", targetMailbox, "uid", uid, "user", userID, "error", err)
+				h.logger.Warn("web: bulk archive failed", "uid", uid, "user", userID, "error", err)
 				return fail("Bulk archive failed")
 			}
 		case "unarchive":

@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"io"
 	"log/slog"
 	"testing"
@@ -28,7 +29,7 @@ func TestBlobGCKeepsBlobOfDeferredEnvelope(t *testing.T) {
 	}
 
 	ref := map[string]bool{}
-	if err := collectSpoolBlobs(spool, ref); err != nil {
+	if err := collectSpoolBlobs(context.Background(), spool, ref); err != nil {
 		t.Fatalf("collectSpoolBlobs: %v", err)
 	}
 	if !ref["deferredblobhash"] {

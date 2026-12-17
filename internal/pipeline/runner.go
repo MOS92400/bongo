@@ -4,8 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
+	"runtime/debug"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -227,9 +230,54 @@ func envIdentity(env *bongov1.QueueEnvelope) []any {
 // bounded up front by internal/mimesafe. There is deliberately no
 // goroutine-and-abandon: an abandoned deliver could keep writing to Raft after
 // the envelope moved to error/, and a retry would then deliver twice.
-func (r *Runner) processMessage(ctx context.Context, env *bongov1.QueueEnvelope) error {
+//
+// A panic in a stage (or in the runner's own code for the envelope) is
+// recovered here: the envelope goes to error/ as a permanent failure, so a
+// crafted message cannot crash the server on every start, and the worker keeps
+// running. Not covered: a panic in a goroutine a stage started, a runtime fatal
+// error (concurrent map write, out of memory) and a stage that panics while
+// holding a lock other workers wait for (docs/design/mail.md).
+func (r *Runner) processMessage(ctx context.Context, env *bongov1.QueueEnvelope) (err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			err = r.failPanic(env, p, debug.Stack())
+		}
+	}()
+	return r.runStages(ctx, env)
+}
+
+// maxPanicValueLen bounds the logged panic value: a stage may build it from
+// message text.
+const maxPanicValueLen = 200
+
+// failPanic moves an envelope whose processing panicked to error/ and returns
+// the error to log. Permanent, never retried: a stage may have written part of
+// its effect before it panicked.
+func (r *Runner) failPanic(env *bongov1.QueueEnvelope, p any, stack []byte) error {
+	stage := env.CurrentStage
+	if stage == "" {
+		stage = "runner"
+	}
+	value := fmt.Sprint(p)
+	if len(value) > maxPanicValueLen {
+		value = strings.ToValidUTF8(value[:maxPanicValueLen], "") + "..."
+	}
+	r.logger.Error("pipeline: panic in stage, moved to error",
+		append(envIdentity(env), "stage", stage, "reason", "panic", "panic", value, "stack", string(stack))...)
+	observability.PipelineStageFailures.WithLabelValues(stageLabel(stage), "panic").Inc()
+	if moveErr := r.spool.Move(env.Id, "processing", "error"); moveErr != nil {
+		r.logger.Error("pipeline: move to error failed", append(envIdentity(env), "error", moveErr)...)
+	}
+	return fmt.Errorf("pipeline: panic in stage %s for %s", stage, env.Id)
+}
+
+func (r *Runner) runStages(ctx context.Context, env *bongov1.QueueEnvelope) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), r.messageTimeout)
 	defer cancel()
+
+	// A value persisted with the envelope (or left by the previous run) must
+	// not name the stage of a panic that happens before the first stage.
+	env.CurrentStage = ""
 
 	for _, stage := range r.stages {
 		checkedFlag, spamFlag := flagsForStage(stage.Name())
@@ -243,6 +291,9 @@ func (r *Runner) processMessage(ctx context.Context, env *bongov1.QueueEnvelope)
 			continue
 		}
 
+		// Set before the blob read so a panic there names this stage.
+		env.CurrentStage = stage.Name()
+
 		// Re-read the blob for each stage so readers are independent.
 		rc, err := r.blobs.ReadBlob(env.BlobHash)
 		if err != nil {
@@ -251,11 +302,7 @@ func (r *Runner) processMessage(ctx context.Context, env *bongov1.QueueEnvelope)
 			return r.fail(env, stage.Name(), fmt.Errorf("pipeline: read blob for %s stage %s: %w", env.Id, stage.Name(), err))
 		}
 
-		env.CurrentStage = stage.Name()
-		result, err := stage.Process(ctx, env, rc)
-		if closeErr := rc.Close(); closeErr != nil {
-			err = errors.Join(err, closeErr)
-		}
+		result, err := processStage(ctx, stage, env, rc)
 		if err != nil {
 			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 				r.logger.Error("pipeline: message exceeded time budget",
@@ -316,6 +363,23 @@ func (r *Runner) processMessage(ctx context.Context, env *bongov1.QueueEnvelope)
 
 	r.logger.Debug("pipeline: message processed", envIdentity(env)...)
 	return nil
+}
+
+// processStage runs one stage and closes its reader, also when the stage
+// panics, so a recovered panic does not leak the blob file descriptor.
+func processStage(ctx context.Context, stage Processor, env *bongov1.QueueEnvelope, rc io.ReadCloser) (*bongov1.StageResult, error) {
+	closed := false
+	defer func() {
+		if !closed {
+			_ = rc.Close()
+		}
+	}()
+	result, err := stage.Process(ctx, env, rc)
+	closed = true
+	if closeErr := rc.Close(); closeErr != nil {
+		err = errors.Join(err, closeErr)
+	}
+	return result, err
 }
 
 // fail handles a stage failure. A permanent failure, and a temporary one that

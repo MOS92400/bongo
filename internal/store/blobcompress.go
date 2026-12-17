@@ -310,6 +310,11 @@ func (bs *BlobStore) compressTemp(rawPath string, sum [sha256.Size]byte, rawSize
 	}
 	dstPath := dst.Name()
 	stored, err := compressFile(src, dst, sum, rawSize)
+	if err == nil {
+		if serr := bs.syncFile(dst); serr != nil {
+			err = fmt.Errorf("syncing compressed temp file: %w", serr)
+		}
+	}
 	if cerr := dst.Close(); err == nil && cerr != nil {
 		err = fmt.Errorf("closing compressed temp file: %w", cerr)
 	}

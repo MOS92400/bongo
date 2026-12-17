@@ -263,7 +263,7 @@ func prepareFSMForStart(raftCfg *raft.Config, fsm *FSM, logs raft.LogStore, snap
 	if o.search != nil {
 		fsm.SetSearchManager(o.search)
 	}
-	return checkDerivedIndexes(o.dataDir, ps, blobs, metadata, o.search, logger, restore)
+	return checkDerivedIndexes(o.dataDir, ps, blobs, metadata, o.search, logger, restore, o.missing...)
 }
 
 // closeTransport releases a transport NewRaftNode created but will not hand

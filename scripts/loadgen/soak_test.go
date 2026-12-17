@@ -32,7 +32,7 @@ func TestSoakVerdicts(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := soakVerdicts(samplesOf("pebble", tt.sizes...))
+			got, err := soakVerdicts(samplesOf("pebble", tt.sizes...), soakRaftBounds{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -52,7 +52,7 @@ func TestSoakVerdicts(t *testing.T) {
 func TestSoakVerdictFields(t *testing.T) {
 	const mb = 1 << 20
 	s := samplesOf("blobs", 10*mb, 30*mb, 12*mb, 10*mb)
-	got, err := soakVerdicts(s)
+	got, err := soakVerdicts(s, soakRaftBounds{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +68,7 @@ func TestSoakVerdictFields(t *testing.T) {
 func TestSoakVerdictMissingComponent(t *testing.T) {
 	s := samplesOf("blobs", 1<<20, 1<<20, 1<<20)
 	s[1].Components = map[string]float64{"pebble": 1 << 20}
-	got, err := soakVerdicts(s)
+	got, err := soakVerdicts(s, soakRaftBounds{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +85,7 @@ func TestSoakVerdictsOrderAndErrors(t *testing.T) {
 		s[i].Components["pebble"] = 1
 		s[i].Components["zzz"] = 1
 	}
-	got, err := soakVerdicts(s)
+	got, err := soakVerdicts(s, soakRaftBounds{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,7 +96,7 @@ func TestSoakVerdictsOrderAndErrors(t *testing.T) {
 	if want := []string{"pebble", "search", "zzz"}; !slices.Equal(names, want) {
 		t.Errorf("order %v, want %v", names, want)
 	}
-	if _, err := soakVerdicts(samplesOf("pebble", 1, 2)); err == nil {
+	if _, err := soakVerdicts(samplesOf("pebble", 1, 2), soakRaftBounds{}); err == nil {
 		t.Error("two rounds gave a verdict")
 	}
 }

@@ -40,6 +40,10 @@ type PebbleStore struct {
 	closed bool
 
 	unhookMetrics func()
+
+	// readFault, when set by a test, makes Get fail for the keys it returns
+	// an error for. Always nil in production.
+	readFault func(key []byte) error
 }
 
 // Option configures a PebbleStore.
@@ -138,6 +142,11 @@ func (s *PebbleStore) metrics() *pebble.Metrics {
 
 // Get retrieves the value for a key. Returns ErrNotFound if the key does not exist.
 func (s *PebbleStore) Get(key []byte) ([]byte, error) {
+	if s.readFault != nil {
+		if err := s.readFault(key); err != nil {
+			return nil, fmt.Errorf("pebble get: %w", err)
+		}
+	}
 	val, closer, err := s.db.Get(key)
 	if err != nil {
 		if errors.Is(err, pebble.ErrNotFound) {

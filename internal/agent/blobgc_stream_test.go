@@ -2,6 +2,7 @@ package agent
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -107,7 +108,7 @@ func TestSweepOrphanedBlobsFollowsBothLayouts(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	prev := a.sweepOrphanedBlobs(map[string]bool{}, time.Hour, false)
+	prev := a.sweepOrphanedBlobs(context.Background(), map[string]bool{}, time.Hour, false)
 	if !prev[legacyOrphan] || !prev[curOrphanHash] {
 		t.Fatalf("both old orphans must be candidates, got %v", prev)
 	}
@@ -121,7 +122,7 @@ func TestSweepOrphanedBlobsFollowsBothLayouts(t *testing.T) {
 		t.Fatal("nothing may be deleted on the first sighting")
 	}
 
-	a.sweepOrphanedBlobs(prev, time.Hour, false)
+	a.sweepOrphanedBlobs(context.Background(), prev, time.Hour, false)
 	if a.Blobs.Exists(legacyOrphan) {
 		t.Fatal("legacy-placed orphan not deleted after two passes")
 	}
@@ -199,7 +200,7 @@ func TestSweepOrphanedBlobsHoldsNoFullHashSet(t *testing.T) {
 	}
 	t.Cleanup(func() { a.blobGCWalkVisit = nil })
 
-	if cur := a.sweepOrphanedBlobs(map[string]bool{}, time.Hour, false); len(cur) != 0 {
+	if cur := a.sweepOrphanedBlobs(context.Background(), map[string]bool{}, time.Hour, false); len(cur) != 0 {
 		t.Fatalf("young blobs became candidates: %d", len(cur))
 	}
 	if visited < n {

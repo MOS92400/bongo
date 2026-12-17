@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -68,7 +69,7 @@ func startRestartNode(t *testing.T, dir string, port int) *restartNode {
 	if n.mm, err = store.NewMetadataManager(dir); err != nil {
 		t.Fatalf("NewMetadataManager: %v", err)
 	}
-	if n.node, err = NewRaftNode(cfg, n.ps, n.bs, n.mm, logger, WithDerivedIndexCheck(dir, nil)); err != nil {
+	if n.node, err = NewRaftNode(cfg, n.ps, n.bs, n.mm, logger, WithDerivedIndexCheck(dir, nil, nil)); err != nil {
 		t.Fatalf("NewRaftNode: %v\nlogs:\n%s", err, n.logs.String())
 	}
 	if _, err := n.node.WaitForLeader(15 * time.Second); err != nil {
@@ -345,10 +346,14 @@ func TestCheckDerivedIndexes(t *testing.T) {
 		name        string
 		marker      string // file content; "" means no file
 		restore     bool
+		missing     []string // index directories absent when the process started
 		wantRebuild bool
 		wantReason  string
 	}{
 		{name: "clean marker at the applied index", marker: "7\n", wantRebuild: false},
+		{name: "clean marker but metadata directory missing", marker: "7\n", missing: []string{"metadata"}, wantRebuild: true, wantReason: "metadata directory missing"},
+		{name: "clean marker but search directory missing", marker: "7\n", missing: []string{"search"}, wantRebuild: true, wantReason: "search directory missing"},
+		{name: "snapshot restore with a missing directory", marker: "7\n", restore: true, missing: []string{"metadata"}, wantRebuild: false},
 		{name: "no marker", wantRebuild: true, wantReason: "no clean-shutdown marker"},
 		{name: "marker at an older index", marker: "6\n", wantRebuild: true, wantReason: "marker_index=6"},
 		{name: "marker at a newer index", marker: "8\n", wantRebuild: true, wantReason: "marker_index=8"},
@@ -387,7 +392,7 @@ func TestCheckDerivedIndexes(t *testing.T) {
 
 			logs := &syncLogBuffer{}
 			logger := slog.New(slog.NewTextHandler(logs, nil))
-			if err := checkDerivedIndexes(dir, ps, nil, mm, nil, logger, tt.restore); err != nil {
+			if err := checkDerivedIndexes(dir, ps, nil, mm, nil, logger, tt.restore, tt.missing...); err != nil {
 				t.Fatalf("checkDerivedIndexes: %v", err)
 			}
 
@@ -497,5 +502,28 @@ func TestSnapshotRestoreNeeded(t *testing.T) {
 				t.Errorf("snapshot index = %d, want %d", gotSnap, snapIndex)
 			}
 		})
+	}
+}
+
+func TestMissingIndexDirs(t *testing.T) {
+	dir := t.TempDir()
+	got, err := MissingIndexDirs(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"metadata", "search"}; !slices.Equal(got, want) {
+		t.Errorf("empty dir: got %v, want %v", got, want)
+	}
+	if err := os.Mkdir(filepath.Join(dir, "metadata"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if got, err = MissingIndexDirs(dir); err != nil || !slices.Equal(got, []string{"search"}) {
+		t.Errorf("metadata present: got %v, %v", got, err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, "search"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if got, err = MissingIndexDirs(dir); err != nil || len(got) != 0 {
+		t.Errorf("both present: got %v, %v", got, err)
 	}
 }

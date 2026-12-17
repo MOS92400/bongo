@@ -194,6 +194,9 @@ type rebuildMailScope struct {
 	userID     string
 	sqlite     *store.UserIndex
 	releaseSQL func()
+	// sqlTried is set once the current user's SQLite database has been looked
+	// for, so a failed borrow is recorded once, not once per message.
+	sqlTried   bool
 	bleve      *store.BorrowedMailIndex
 	releaseIdx func()
 
@@ -220,6 +223,7 @@ func (sc *rebuildMailScope) close() {
 		sc.releaseIdx()
 	}
 	sc.sqlite, sc.releaseSQL, sc.bleve, sc.releaseIdx = nil, nil, nil, nil
+	sc.sqlTried = false
 }
 
 // flush writes the current user's queued mail documents.
@@ -239,7 +243,12 @@ func (sc *rebuildMailScope) use(userID string) (switched bool) {
 	sc.close()
 	sc.userID = userID
 	if sc.metadata != nil {
-		idx, release, err := sc.metadata.Borrow(userID)
+		// An existing database is borrowed up front, so stale rows in it are
+		// found even when Pebble holds no mail for the user. A user without
+		// one gets none here: contacts and events index through Bleve only,
+		// and ensureSQLite creates the database on the first mail record.
+		idx, release, err := sc.metadata.BorrowRead(userID)
+		sc.sqlTried = err != nil
 		if err != nil {
 			sc.logger.Warn("fsm rebuild: failed to open user sqlite index", "user", userID, "error", err)
 			sc.fail(fmt.Errorf("opening sqlite index: %w", err))
@@ -257,6 +266,22 @@ func (sc *rebuildMailScope) use(userID string) (switched bool) {
 		}
 	}
 	return true
+}
+
+// ensureSQLite borrows the current user's SQLite database, creating it if
+// need be, the first time a mail record needs it.
+func (sc *rebuildMailScope) ensureSQLite() {
+	if sc.sqlite != nil || sc.metadata == nil || sc.sqlTried {
+		return
+	}
+	sc.sqlTried = true
+	idx, release, err := sc.metadata.Borrow(sc.userID)
+	if err != nil {
+		sc.logger.Warn("fsm rebuild: failed to open user sqlite index", "user", sc.userID, "error", err)
+		sc.fail(fmt.Errorf("opening sqlite index: %w", err))
+		return
+	}
+	sc.sqlite, sc.releaseSQL = idx, release
 }
 
 // mailRebuilder indexes one mail into the current scope's SQLite and Bleve
@@ -318,6 +343,7 @@ func (r *mailRebuilder) userAddresses(userID string) map[string]bool {
 func (r *mailRebuilder) indexMail(userID, guid string, meta *bongov1.MailMeta) {
 	scope, logger := r.scope, r.logger
 	// Index into per-user SQLite.
+	scope.ensureSQLite()
 	if scope.sqlite != nil {
 		if err := scope.sqlite.IndexMail(guid, meta.Subject, meta.From, meta.ReceivedAt, meta.GetRawMessage().GetSize()); err != nil {
 			logger.Warn("fsm rebuild: failed to index mail in sqlite", "user", userID, "guid", guid, "error", err)

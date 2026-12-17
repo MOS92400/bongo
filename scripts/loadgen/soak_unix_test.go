@@ -113,7 +113,7 @@ func TestCountSnapshots(t *testing.T) {
 
 func TestSoakMarkdown(t *testing.T) {
 	s := samplesOf("pebble", 10<<20, 10<<20, 10<<20)
-	v, err := soakVerdicts(s)
+	v, err := soakVerdicts(s, soakRaftBounds{})
 	if err != nil {
 		t.Fatal(err)
 	}

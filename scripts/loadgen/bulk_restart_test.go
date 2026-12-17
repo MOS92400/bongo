@@ -66,7 +66,7 @@ func startRaftNode(t *testing.T, dir string, port int) *raftNodeUnderTest {
 	if n.search, err = store.NewSearchManager(dir); err != nil {
 		t.Fatal(err)
 	}
-	if n.node, err = cluster.NewRaftNode(cfg, n.ps, n.blobs, n.meta, logger, cluster.WithDerivedIndexCheck(dir, n.search)); err != nil {
+	if n.node, err = cluster.NewRaftNode(cfg, n.ps, n.blobs, n.meta, logger, cluster.WithDerivedIndexCheck(dir, n.search, nil)); err != nil {
 		t.Fatalf("NewRaftNode: %v", err)
 	}
 	n.node.FSM.SetSearchManager(n.search)

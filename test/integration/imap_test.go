@@ -184,19 +184,28 @@ func TestIMAPFullRoundTrip(t *testing.T) {
 	}
 
 	// 8. SEARCH SUBJECT "IMAP".
-	searchCmd := client.Search(&imap.SearchCriteria{
-		Header: []imap.SearchCriteriaHeaderField{
-			{Key: "Subject", Value: "IMAP"},
-		},
-	}, nil)
-	searchData, err := searchCmd.Wait()
-	if err != nil {
-		t.Fatalf("SEARCH: %v", err)
+	// The search index is filled asynchronously after delivery, so poll until
+	// the message is found; only a miss after the deadline fails.
+	var seqNums []uint32
+	searchDeadline := time.Now().Add(10 * time.Second)
+	for {
+		searchData, err := client.Search(&imap.SearchCriteria{
+			Header: []imap.SearchCriteriaHeaderField{
+				{Key: "Subject", Value: "IMAP"},
+			},
+		}, nil).Wait()
+		if err != nil {
+			t.Fatalf("SEARCH: %v", err)
+		}
+		seqNums = searchData.AllSeqNums()
+		if len(seqNums) > 0 || time.Now().After(searchDeadline) {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
 	}
-	seqNums := searchData.AllSeqNums()
 	t.Logf("SEARCH result: %v", seqNums)
 	if len(seqNums) == 0 {
-		t.Error("SEARCH returned no results")
+		t.Fatal("SEARCH returned no results within 10s")
 	}
 
 	// 9. CREATE "Archive".

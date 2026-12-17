@@ -347,6 +347,13 @@ func bulkLoad(ctx context.Context, spec PlanSpec, o bulkOptions, statePath strin
 		return nil, &refusal{err}
 	}
 	ls.blobs.SetCompress(o.CompressBlobs)
+	// Offline load of a disposable fixture: the marker stays until the load
+	// completes and an interrupted directory is deleted, so a per-blob fsync
+	// buys nothing and cost about 40 ms a call on macOS (measured: 197 against
+	// 69 messages/s end to end). A flush of every blob file at the end costs
+	// the same again, so the loaded directory is not power-loss safe until the
+	// server's first start; load again if the machine lost power.
+	ls.blobs.SetDurable(false)
 	if err := refuseRaftState(ls.ps); err != nil {
 		_ = ls.closeStores()
 		return nil, &refusal{err}
