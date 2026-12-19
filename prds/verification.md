@@ -1,81 +1,82 @@
-# Verification: v0.19
+# Verification: v0.20 and v0.21
 
-PRDs: `prds/active/prd-1.0-criteria.md` (the v0.19 stories US-S1 to US-S6, US-P1, US-P4 and
-US-P6), `prds/done/prd-web-search-fixes.md` (US-001 to US-007) and
-`prds/done/prd-run-filter-on-existing-mail.md` (US-001 to US-005). Verified 2026-12-03 on
-`main` at `742959d4`, rigour `adversarial`: two opus verifiers per story group
-(implementation and tests; edge cases and constraints), one for the cross-cutting
-requirements across `v0.18.0..main`, and a completeness critic that combined the verdicts and
-re-checked the five weakest passes. 10 agents, 0 dropped; key tests run narrowly. The v0.18
-report is in git history.
+PRD: `prds/active/prd-1.0-criteria.md`, the stories shipped in v0.20 and v0.21 (US-A1,
+US-P2, US-P3, US-P5, US-R1 to US-R4, US-C1 to US-C4), plus a check of every open criterion
+in the whole PRD (task 60.3, US-Q4 criterion 1). Verified 2026-12-19 on `main` at
+`67f160e9`, rigour `adversarial`: two verifiers per story group (implementation and tests;
+edge cases and constraints), one for the cross-cutting requirements across
+`v0.19.2..67f160e9`, and a completeness critic that combined the verdicts, re-checked the
+five weakest passes and listed every open criterion. 10 agents, 0 dropped; key tests run
+narrowly.
+
+Earlier stories: the v0.19 stories were verified on 2026-12-03 and the v0.18 part of the
+v0.17 PRD (US-012 to US-017) on 2026-11-29; both reports are in the git history of this
+file, and their gaps were fixed in Phase 52 and on the v0.19 branch. US-P1 criterion 2 is
+still open (recorded in 8.2).
+
+`67f160e9` is before #341, which added the 14 sweep gap tests from 60.2. PWD-9 (no
+router-level CSRF test for reset-password and reset-2fa), counted below under FR-csrf, is
+closed by #341.
 
 ## Summary
 
-| Item | Verdict at `742959d4` | After this branch |
-|------|---------|---------|
-| US-S1, US-S3, US-S5, US-S6, US-P4, US-P6 | PASS | PASS |
-| US-S2 | PARTIAL: no test pinned term vectors off; two index-equivalence tests had been weakened from per-term counts to term sets | PASS |
-| US-S4 | PARTIAL: `pebble` and `raft_snapshots` failed the soak's 1.10x test | PASS on APFS (judged on Pebble's parts) |
-| US-P1 | PARTIAL: two `make bench` runs did not agree within 10% | PARTIAL (see Gaps) |
-| Web search US-001 to US-004, US-006, US-007 | PASS | PASS |
-| Web search US-005 | PARTIAL: the select-all condition in the browser was checked only by grepping the JS | PASS |
-| Run filter US-001 to US-003, US-005 | PASS | PASS |
-| Run filter US-004 | PARTIAL: the capped message did not name the 5000; no test pinned the INFO line | PASS |
-| FR-csrf, FR-admin-gate, FR-config, FR-log-components, FR-templ, FR-third-party | PASS | PASS |
-| FR-write-fail, FR-locale, FR-no-sensitive-logs, FR-keys-docs | PASS with notes | see below |
+60 items: 41 PASS, 19 PARTIAL, 0 FAIL.
 
-Criteria: 113 PASS and 8 PARTIAL at `742959d4`; after this branch every v0.19 criterion is met
-except US-P1 criterion 2.
+| Item | Verdict |
+|------|---------|
+| US-A1 c1 to c5, US-R1 c1 to c4, US-R2 c1 and c2, US-R4 c1 to c6 | PASS |
+| US-P2 c1 and c4, US-P3 c2 and c3, US-P5 c3, US-R3 c2 | PASS |
+| US-C1 c2 and c3, US-C2 c1 to c3, US-C3 c2 and c3, US-C4 c1 and c2, US-Q4 c2 | PASS |
+| FR-admin-gating, FR-write-fails, FR-config, FR-i18n, FR-no-sensitive-logging, FR-keytable-mixed-version, FR-templ, FR-deps | PASS |
+| FR-csrf | PARTIAL: closed by #341 (PWD-9) |
+| US-P1 c2, US-P5 c1 and c2 | PARTIAL, recorded in 8.2 (operator measurements) |
+| US-P2 c3, US-P3 c4 | PARTIAL, recorded in the status notes and TASKS 57.3 and 57.2 (operator measurements) |
+| US-Q1 c1 and c2, US-Q2 c1, US-Q3 c2, US-Q4 c1 and c3 | PARTIAL, open Phase 60 rows |
+| US-P2 c2, US-P3 c1, US-R3 c1, US-C1 c1, US-C3 c1, US-C4 c3, FR-log-prefixes | PARTIAL, unrecorded before this report (below) |
 
-## Gaps
+## Unrecorded gaps
 
-### US-P1 criterion 2 (bench agreement)
-- `report-compare` and the agreement check now gate only figures resting on at least 100
-  samples whose latency differs by at least 0.1 ms (operator decision, 2026-12-03); the others
-  are listed as informational, never dropped. A 2x regression on a well-sampled figure is still
-  flagged.
-- Reruns on the M3 Max (APFS): three of four comparisons agreed on every gated figure. One
-  invocation disagreed on delivered messages a second (12.08 against 14.10) while other
-  sessions' test runs loaded the machine (load average 9.4). The criterion stays unticked and
-  the main and v0.17.0 baselines are not replaced until two runs agree on a quiet Linux
-  machine (PRD 8.2). Figures and commands: `docs/performance.md`.
+- **US-C3 c1, config validation.** `Config.Validate` validates `pipeline.retry` but never
+  calls `PipelineConfig.Validate` (`internal/config/config.go`), which has no caller
+  outside tests. `pipeline.workers = 0`, a negative `pipeline.max_incoming`, and an unknown
+  stage name or backend pass `bongo config check` and `bongo serve`. 25 keys have no
+  validation; the reasons are listed only in a test file.
+- **US-P3 c1, busy paths.** The password-check gate's busy answer has no test for DAV
+  (503) or the LDAP listener (busy, 51), although `docs/design/auth.md` says each protocol
+  has one. The handshake cap covers implicit TLS only, not STARTTLS, HTTPS or LDAP; that is
+  in `docs/design/auth.md` but not in 8.2.
+- **US-P2 c2, attachments in the index.** No test shows a message's attachment text stays
+  out of the indexed body; it rests on enmime's split. The 256 KiB truncation can cut a
+  UTF-8 rune.
+- **US-C1 c1, stable command list.** `bongo config check` is missing from the stable
+  command list in `docs/compatibility.md`, and no test compares the cobra tree with it.
+- **US-C4 c3, Homebrew tap.** v0.21.0 is published but `bongo-project/homebrew-tap` is
+  empty: the push was refused (403) because the Quartermaster agent has no access to that
+  repository. The formula is generated. Needs the operator.
+- **US-R3 c1, 8.3 bookkeeping.** Four 8.2 items added after the 57.8 triage have no 8.3
+  disposition; the bongo-import macOS item is stale (US-C4 shipped the darwin zips); the
+  load-average flake item has none.
+- **FR-log-prefixes.** `deploy/LOGGING.md` still says a full index queue waits (US-P2
+  removed that) and does not describe the pipeline retry and move-to-error lines.
 
-### Recorded in PRD 8.2, not fixed here
-- Older bulk log lines in `internal/web/handlers/mail.go` still log folder names (tag names were
-  removed in v0.19).
-- The run-filter feature has no `docs/design` note, and the 404 an older node answers for
-  `POST /settings/rules/{id}/run` is not recorded.
-- New config keys (`storage.compress_blobs`, `storage.min_free_inodes`,
-  `storage.max_open_search_indexes`): the notes do not say that an older binary refuses a
-  config file that sets them.
-- Every Linux ext4 measurement (storage report at full scale, soaks, bench agreement).
+## Notes, not gaps
 
-### Recorded, not gaps
-- US-S2 criterion 5: search is unavailable while an index is rebuilt to the new mapping; PRD
-  section 6 records why ("no users yet").
-- US-S5: compression is built and off by default; it failed the latency half of decision 12.
-- The S2 code landed under the unrelated commit message `test(cluster): lock the greylist
-  gossip test clock` (085b4bff); history is left as it is.
-
-## Fixed on this branch
-- US-S2: `TestMailMappingKeepsNoTermVectors` and `TestIndexHoldsNoTermVectors` pin term vectors
-  off; the index-equivalence tests compare per-term document and frequency counts again,
-  through the postings reader.
-- US-S4: the server publishes Pebble's tables and write-ahead log separately
-  (`bongo_pebble_disk_bytes{part}`); the soak judges data on the 1.10x test and the log
-  against the bound Pebble's configuration sets. The soak counted raft's snapshot directory
-  as a snapshot; two are kept, and the figures are corrected.
-- Web search: a failed folder lookup shows the search error instead of "No messages match"; a
-  failed folder listing fails a bulk request with nothing written; "(no subject)" is
-  translated in search results, folder lists, threads and shared folders;
-  `TestSearchSelectAllBrowser` drives select-all in Chrome.
-- Run filter: the capped message names the cap; `TestRuleRunLogsCountsWithoutFolder` pins the
-  INFO line and keeps the folder name out of it.
-- Bench: client latencies use the log-linear histogram; fetch figures are the median of five
-  blocks; the minimum-sample gating rule above.
+- No test drives the agent wiring of the retry policy or `SetIndexLag`; both are one call,
+  read in the code.
+- US-R1 c4 edge: if the envelope write fails after delivery and the deferred rewrite also
+  fails, the envelope goes to `error/` without its progress, and a manual requeue could
+  deliver twice. It needs two disk-write failures in a row.
+- `docs/node-restore.md` has five restore steps; the test comments cite step 6.
+- Three IMAP log lines carry a folder name (`internal/imap/backend.go`); they predate this
+  work.
+- `prds/active/prd-administration-v0.17.md` has unticked boxes for US-010 and US-018,
+  although Phases 46 and 47 are done.
+- CI flakes seen on 2026-12-19, each passing on rerun: `TestSharedIdleSeesNewMail`
+  (internal/imap, twice), `TestIMAPUIDsDescendingAreFastAndSorted` (internal/fetch,
+  twice).
 
 ## Sweep
 
-Each batch had a code review and a security review per task where the story required one,
-with every finding fixed before merge, and failing-first proofs with `go test -overlay` for the
-verification fixes. A full mutation sweep of v0.19 was not run.
+Every phase from 43 to 58 has a mutation sweep in `prds/progress.md`. Phases 47 to 57 were
+swept by release in 60.2 (35 of 141 invariants broken: the doubted ones and controls); its
+14 gaps have tests since #341.

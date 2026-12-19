@@ -639,6 +639,12 @@ bongo-import worked).
 done. The formula goes into `bongo-project/homebrew-tap` at the v0.21.0
 release (Release Checklist step 4); that box is ticked then.
 
+**Status (2026-12-19):** v0.21.0 is published, but the tap push was refused
+(403): the Quartermaster agent for bongo-project has no access to
+`bongo-project/homebrew-tap`, which is still empty. The formula is generated.
+Open for the operator; until then `brew install bongo-project/tap/bongo-import`
+does not work.
+
 ### Phase Q: Release quality
 
 #### US-Q1: Load test results are published for 1.0
@@ -676,8 +682,8 @@ publicly; 1.0 is not blocked on it.
 - [ ] `norman verify` over this PRD and the v0.18 part of the v0.17 PRD gives
       no unrecorded PARTIAL or FAIL; the mutation sweep has run on every
       phase.
-- [ ] `SECURITY.md` "Known limitations" says single node is the supported
-      configuration for 1.x and clustering is experimental until 2.0.
+- [x] `SECURITY.md` "Known limitations" says single node is the supported
+      configuration for 1.x and clustering is experimental until 2.0. (60.1)
 - [ ] The release follows the release checklist in CLAUDE.md, plus the
       compatibility document published on the website.
 
@@ -1046,6 +1052,32 @@ Not planned:
   `internal/agent` and `internal/web/handlers` reach the 600 s `go test`
   timeout. All pass when rerun alone. Not seen in CI.
 
+- (60.3 verify, 2026-12-19; `prds/verification.md`) Gaps found by the v0.20
+  and v0.21 verification, fixed in Phase 61: `PipelineConfig.Validate` is never
+  called (pipeline workers, max_incoming, stage names and backends pass config
+  check and serve); no busy-path test for DAV or the LDAP listener; no test
+  that attachment text stays out of the search index, and the 256 KiB body
+  truncation can cut a UTF-8 rune; `bongo config check` missing from the
+  stable command list in `docs/compatibility.md`; `deploy/LOGGING.md` stale
+  after US-P2 and US-R1.
+- (60.3 verify) The handshake cap (US-P3) covers implicit TLS only, not
+  STARTTLS, HTTPS or the LDAP listener; `docs/design/auth.md` says so.
+  Accepted for 1.0.
+- (60.3 verify) Operator measurements still open: the delivery target with the
+  indexer keeping up (US-P2 c3, TASKS 57.3) and the 25,000-connection login
+  step (US-P3 c4, load-testing.md 7.4a).
+- (60.3 verify) If the envelope write fails after delivery and the deferred
+  rewrite also fails, the envelope goes to `error/` without its delivery
+  progress, so a manual requeue could deliver twice. Needs two disk-write
+  failures in a row. Accepted.
+- (60.3 verify) Three IMAP log lines carry a folder name
+  (`internal/imap/backend.go` around lines 2047, 2242 and 2344). They predate
+  US-R3; the web ones are listed under 57.8 follow-ups.
+- (CI, 2026-12-19) Flaky tests, each passing on rerun:
+  `TestSharedIdleSeesNewMail` (internal/imap, twice in a day) and
+  `TestIMAPUIDsDescendingAreFastAndSorted` (internal/fetch, twice, a 5 s
+  timing floor under -race).
+
 ### 8.3 US-R3 dispositions (2026-12-17)
 
 Every item in 8.2 of this PRD and of `prd-administration-v0.17.md` was checked
@@ -1143,6 +1175,16 @@ ceiling; (7.6) 4 KB messages take 8 KB on disk, which contradicts decision 14's
 500s; (7.7) the 24-hour memory rise; report-compare fsync figure; the v0.17
 native-speaker check (US-Q3); the infra repo's "behind Traefik" comment
 (InfraWork). These stay open and do not block US-R3.
+
+**Items added to 8.2 after the triage** (60.3, 2026-12-19):
+
+| Item | Disposition |
+|---|---|
+| (operator 2026-12-17) `bongo-import` for macOS | Done by US-C4 in v0.21.0 (darwin zips); only the tap push is open, see US-C4. |
+| (Phase 58 review) About 85 hand-written entries in `documentedDefaults` | Accepted for 1.0. |
+| (Phase 58 review) `TestUpgradeFromV017` checks markers that all predate v0.17.0 | Accepted (as recorded). |
+| (Phase 58) Load average above about 20 | Accepted: a development machine limit, not seen in CI. |
+| (60.3 verify) items above | Phase 61, or accepted as stated. |
 
 **New follow-ups found by 57.8** (not blocking 1.0):
 - Thirteen single-message web log lines in `internal/web/handlers/mail.go`
