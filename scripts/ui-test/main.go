@@ -47,8 +47,16 @@ func main() {
 	fmt.Println("=========================================")
 	fmt.Printf("Target: %s\n", baseURL())
 
-	// Launch browser.
-	l := launcher.New()
+	// Launch an installed browser. Never let rod download one: the other
+	// browser tests and ui-shots refuse to, and this suite does the same.
+	bin, err := findBrowser(launcher.LookPath)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "%v\n", err)
+		fmt.Fprintf(os.Stderr, "  On macOS:  brew install --cask chromium\n")
+		fmt.Fprintf(os.Stderr, "  On Linux:  apt install chromium-browser\n")
+		os.Exit(1)
+	}
+	l := launcher.New().Bin(bin)
 	if *headed {
 		l = l.Headless(false)
 	} else {
@@ -59,9 +67,6 @@ func main() {
 	controlURL, err := l.Launch()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Failed to launch browser: %v\n", err)
-		fmt.Fprintf(os.Stderr, "Make sure Chrome/Chromium is installed.\n")
-		fmt.Fprintf(os.Stderr, "  On macOS:  brew install --cask chromium\n")
-		fmt.Fprintf(os.Stderr, "  On Linux:  apt install chromium-browser\n")
 		os.Exit(1)
 	}
 
