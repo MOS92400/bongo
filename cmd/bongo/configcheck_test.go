@@ -2,9 +2,12 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -172,5 +175,112 @@ func TestLogDeprecatedKeysWarnsPerKey(t *testing.T) {
 	logDeprecatedKeys(logger, fk)
 	if buf.Len() != 0 {
 		t.Errorf("shipped table is empty, but logged: %s", buf.String())
+	}
+}
+
+// A config file inside the data directory that holds a fetch key is refused by
+// serve; check must refuse it with the same error, never say "config valid".
+func TestConfigCheckRefusesWhatServeRefuses(t *testing.T) {
+	clearConfigEnv(t)
+	t.Setenv("BONGO_FETCH_CREDENTIALS_KEY", "")
+	data := t.TempDir()
+	body := exampleWith(t, `data_dir = "/var/lib/bongo/data"`, `data_dir = "`+data+`"`) +
+		"\nfetch { credentials_key = \"" + fetchTestKey + "\" }\n"
+	path := filepath.Join(data, "bongo.hcl")
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	v := viper.New()
+	v.Set("config", path)
+	_, _, _, _, serveErr := loadServeConfigKeys(v)
+	if serveErr == nil || !strings.Contains(serveErr.Error(), "fetch:") {
+		t.Fatalf("serve should refuse a fetch key in a file inside the data dir, got %v", serveErr)
+	}
+
+	var out bytes.Buffer
+	v = viper.New()
+	v.Set("config", path)
+	err := runConfigCheck(&out, v)
+	if err == nil {
+		t.Fatalf("check accepted a config serve refuses:\n%s", out.String())
+	}
+	if err.Error() != serveErr.Error() {
+		t.Errorf("check error %q, serve error %q", err, serveErr)
+	}
+	if strings.Contains(out.String(), "config valid") {
+		t.Errorf("check printed config valid:\n%s", out.String())
+	}
+	if strings.Contains(out.String()+err.Error(), fetchTestKey) {
+		t.Error("output contains the key")
+	}
+}
+
+// Check and the startup WARN read the shipped deprecation table, not a copy.
+func TestDeprecatedLookupIsShippedTable(t *testing.T) {
+	if reflect.ValueOf(deprecatedLookup).Pointer() != reflect.ValueOf(config.DeprecatedIn).Pointer() {
+		t.Fatal("deprecatedLookup is not config.DeprecatedIn")
+	}
+}
+
+// Serve logs one WARN per deprecated key the file sets, before it builds the
+// agent. NewAgent fails here (storage.data_dir is a regular file), so serve
+// returns after the startup logging without opening anything.
+func TestServeWarnsPerDeprecatedKey(t *testing.T) {
+	clearConfigEnv(t)
+	dir := t.TempDir()
+	notDir := filepath.Join(dir, "data")
+	if err := os.WriteFile(notDir, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	logFile := filepath.Join(dir, "bongo.jsonl")
+	path := writeCheckConfig(t, exampleWith(t,
+		`data_dir = "/var/lib/bongo/data"`, `data_dir = "`+notDir+`"`,
+		`# file = "/var/log/bongo/bongo.jsonl"`, `file = "`+logFile+`"`,
+	))
+	table := []config.Deprecation{
+		{Key: "storage.data_dir", Since: "1.2.0", Replacement: "storage.path"},
+		{Key: "telemetry.log.format", Since: "1.2.0", Reason: "always json"},
+		{Key: "server.agents", Since: "1.2.0", Reason: "not set by the file"},
+	}
+	old := deprecatedLookup
+	deprecatedLookup = func(fk config.FileKeys) []config.Deprecation { return config.DeprecatedInTable(fk, table) }
+	t.Cleanup(func() {
+		deprecatedLookup = old
+		serveConfig = ""
+		serveCmd.SilenceUsage = false
+		rootCmd.SetArgs(nil)
+		rootCmd.SetOut(nil)
+		rootCmd.SetErr(nil)
+	})
+
+	var out bytes.Buffer
+	rootCmd.SetOut(&out)
+	rootCmd.SetErr(&out)
+	rootCmd.SetArgs([]string{"serve", "--config", path})
+	if err := rootCmd.Execute(); err == nil {
+		t.Fatal("serve started with storage.data_dir pointing at a file")
+	}
+	logs, err := os.ReadFile(logFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var warned []string
+	for _, line := range strings.Split(strings.TrimSpace(string(logs)), "\n") {
+		var rec struct {
+			Level, Msg, Key, Removal string
+		}
+		if err := json.Unmarshal([]byte(line), &rec); err != nil {
+			t.Fatalf("log line is not JSON: %v", err)
+		}
+		if rec.Msg == "deprecated config key" {
+			if rec.Level != "WARN" || rec.Removal != "no earlier than 2.0" {
+				t.Errorf("deprecation record: level %q, removal %q", rec.Level, rec.Removal)
+			}
+			warned = append(warned, rec.Key)
+		}
+	}
+	if want := []string{"storage.data_dir", "telemetry.log.format"}; !slices.Equal(warned, want) {
+		t.Fatalf("serve warned for %v, want %v", warned, want)
 	}
 }
