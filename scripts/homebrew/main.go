@@ -58,7 +58,7 @@ class BongoImport < Formula
   end
 
   test do
-    assert_match "Import email into", shell_output("#{bin}/bongo-import --help")
+    assert_match "migrates email into", shell_output("#{bin}/bongo-import --help")
   end
 end
 `))

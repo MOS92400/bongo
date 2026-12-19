@@ -2242,3 +2242,19 @@ Asked about the tag, the operator reversed decision 21: both findings fixed firs
 ## 2026-12-17 — 58.3 US-C3: deprecated keys and `bongo config check` — DONE
 
 - Deprecation table (internal/config/deprecated.go, shipped empty), one WARN per deprecated key at serve start (no values), bongo config check (same load and validation as serve, names the file, exit 0 valid / 1 invalid, no values printed), deprecated keys and blocks marked in docs/configuration.md, docs in compatibility.md and install.md section 10. Review MINOR: path now printed on error, block prefix marking, test state reset; mutation-checked. An invalid file reports deprecations only once fixed
+
+## 2026-12-19 — Phase 58 sweep (invariants and comments)
+
+- swept 24: 10 guarded, 14 confirmed unguarded (each survived an adversarial verifier), 0 refuted, 0 could-not-break.
+- Real bug found (HB-4): the formula's test asserted "Import email into" (cobra Short), but --help prints Long, so `brew test bongo-import` would fail every release. Fixed before the first tap push: assert "migrates email into", and TestFormulaTestMatchesHelp runs the real --help.
+- Confirmed coverage gaps (not fixed; for the operator to prioritise):
+  - PKG-1 package-release.sh defaults (six import zips, Linux-only server) never exercised: the test overrides PLATFORMS and IMPORT_PLATFORMS.
+  - PKG-3 the placeholder-README guard for server zips is never exercised.
+  - PKG-4 (high) nothing checks a release binary reports its tag; a typo in VERSION_PKG ships "dev" binaries.
+  - INV-1 the upgrade test can skip under CI (missing tag, failed worktree or old build) and the job stays green.
+  - INV-2 nothing checks the -run/-skip regexes in ci.yml and the Makefile name a real test.
+  - INV-4 the oldest upgrade source in docs/compatibility.md is not tied to upgradeFromTag.
+  - INV-7 the upgrade test passes with a fresh raft directory, so it does not prove the v0.17 raft state is read.
+  - config check: same-verdict-as-serve (check could skip the fetch-key placement gate); the startup WARN call can be dropped; the single deprecation table can be bypassed (the shipped-table test is vacuous while the table is empty); experimentalKeys removals; deprecated-block leaf marking in the reference; a Defaults() value not stated in a doc comment.
+- Comments: one comment in internal/config/reference_test.go reworded (pointed at unnamed "1.x config work"); the Phase 58 files carried no task scaffolding.
+- PATTERN: [sweep] A sweep of release tooling should run the artifact, not only the generator: HB-4 was a real bug that every unit test passed.
