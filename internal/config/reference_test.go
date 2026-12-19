@@ -149,10 +149,9 @@ var documentedDefaults = map[string]string{
 // the key is set on its own (TestEveryKeyHasValidationOrReason finds those by
 // probing). Each entry is "any value valid: <reason>", "validated: <where>"
 // (the check is conditional or lives outside Config.Validate) or
-// "unvalidated: <gap>" (a bad value is accepted or silently replaced; each is
-// reported for the 1.x config work, not fixed here).
-// A key the probe proves validated needs no entry, and an entry for such a key
-// is stale.
+// "unvalidated: <gap>" (a bad value is accepted or silently replaced; a known
+// gap recorded here, not fixed). A key the probe proves validated needs no
+// entry, and an entry for such a key is stale.
 var keyValidation = map[string]string{
 	"server.name":                                   "validated: Validate, for role \"agent\" only (it names the agent)",
 	"server.datacenter":                             "any value valid: a free label; nothing reads it today",

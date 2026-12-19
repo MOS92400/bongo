@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -143,5 +144,29 @@ func TestRubySyntax(t *testing.T) {
 	}
 	if b, err := exec.Command(ruby, "-c", p).CombinedOutput(); err != nil {
 		t.Fatalf("ruby -c: %v\n%s", err, b)
+	}
+}
+
+// TestFormulaTestMatchesHelp runs bongo-import --help and checks that the
+// string the formula's test block asserts is in it. cobra prints Long, not
+// Short, so a string taken from Short fails `brew test` on every release.
+func TestFormulaTestMatchesHelp(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds bongo-import; skipped in short mode")
+	}
+	out, err := generate("v0.21.0", strings.NewReader(sums("v0.21.0", "")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile(`assert_match "([^"]+)", shell_output\("#\{bin\}/bongo-import --help"\)`).FindSubmatch(out)
+	if m == nil {
+		t.Fatalf("formula has no assert_match on bongo-import --help:\n%s", out)
+	}
+	help, err := exec.Command("go", "run", "../../cmd/bongo-import", "--help").CombinedOutput()
+	if err != nil {
+		t.Fatalf("bongo-import --help exits non-zero (brew's shell_output needs 0): %v\n%s", err, help)
+	}
+	if !strings.Contains(string(help), string(m[1])) {
+		t.Fatalf("formula asserts %q, which bongo-import --help does not print:\n%s", m[1], help)
 	}
 }
