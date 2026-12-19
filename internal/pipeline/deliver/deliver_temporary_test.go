@@ -3,6 +3,7 @@ package deliver
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/hashicorp/raft"
 
+	"github.com/bongo-project/bongo/internal/mail"
 	"github.com/bongo-project/bongo/internal/pipeline"
 	bongov1 "github.com/bongo-project/bongo/proto/bongo/v1"
 )
@@ -166,6 +168,76 @@ func TestDeliverRetryDoesNotRelaySRSBounceTwice(t *testing.T) {
 		}
 		if len(applier.applied) != 1 {
 			t.Errorf("local writes = %d, want 1", len(applier.applied))
+		}
+	})
+}
+
+// TestDeliverRetryDoesNotAnswerBookingTwice answers a resource's booking
+// request, then fails the next recipient's write with an error proving it
+// never entered the log. The envelope records the answered booking, so the
+// retry writes only the missing mail and neither answers the organiser again
+// nor repeats the resource's delivery report.
+func TestDeliverRetryDoesNotAnswerBookingTwice(t *testing.T) {
+	raw := requestMessage("Bob@Example.org")
+	roomAnswers := func(f *fakeBookings) int {
+		n := 0
+		for _, c := range f.calls {
+			if c.userID == "user-room" {
+				n++
+			}
+		}
+		return n
+	}
+	synctest.Test(t, func(t *testing.T) {
+		applier := &healingApplier{err: raftApplyErr(raft.ErrEnqueueTimeout)}
+		proc := NewDeliverProcessor(applier, &mockResolver{mapping: map[string]string{
+			"room@example.com":  "user-room",
+			"alice@example.com": "user-alice",
+		}}, newTestLogger())
+		// Only the room is a resource. The answerer stores nothing; its store
+		// only counts writes made before each call.
+		bookings := &fakeBookings{store: &mockApplier{}, handled: true, resources: map[string]bool{"user-room": true}}
+		proc.SetResourceBookings(bookings)
+		rep := &fakeReporter{}
+		proc.SetDeliveryReporter(rep)
+		env := &bongov1.QueueEnvelope{
+			Id: "env-book-retry", Sender: "bob@example.org",
+			Recipients: []string{"room@example.com", "alice@example.com"},
+			ReceivedAt: time.Now().Unix(), BlobHash: "h", SpfResult: "pass",
+			DsnNotify: mail.NotifySuccess,
+			Stages:    []*bongov1.StageResult{{Stage: "antispam", DmarcResult: "pass"}},
+		}
+
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if _, err := proc.Process(ctx, env, strings.NewReader(raw)); !errors.Is(err, pipeline.ErrTemporary) {
+			t.Fatalf("first run error = %v, want a temporary one", err)
+		}
+		if n := roomAnswers(bookings); n != 1 {
+			t.Fatalf("booking answered %d times on the first run, want 1", n)
+		}
+		if !slices.Contains(env.DeliveredDestinations, destinationKey("room@example.com", "booking")) {
+			t.Fatalf("delivered destinations = %v, want the answered booking recorded", env.DeliveredDestinations)
+		}
+
+		applier.healed = true
+		if _, err := proc.Process(context.Background(), env, strings.NewReader(raw)); err != nil {
+			t.Fatalf("retry: %v", err)
+		}
+		if n := roomAnswers(bookings); n != 1 {
+			t.Errorf("booking answered %d times over both runs, want 1", n)
+		}
+		if len(applier.applied) != 1 {
+			t.Errorf("local writes = %d, want 1 (alice only; the answered booking is not stored)", len(applier.applied))
+		}
+		reports := map[string]int{}
+		for _, rcpts := range rep.recipients {
+			for _, r := range rcpts {
+				reports[r]++
+			}
+		}
+		if reports["room@example.com"] != 1 || reports["alice@example.com"] != 1 {
+			t.Errorf("delivery reports per recipient = %v, want one each", reports)
 		}
 	})
 }

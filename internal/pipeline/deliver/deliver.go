@@ -758,9 +758,9 @@ func (p *DeliverProcessor) Process(ctx context.Context, env *bongov1.QueueEnvelo
 		// A booking request or cancellation the resource has answered is not
 		// kept: it would only fill the resource's INBOX. Only a verified
 		// organiser's message is ever handled (the answerer refuses ""):
-		// everything else, plain mail included, is stored below. The answer is
-		// sent before the envelope is marked delivered, so a retry after a later
-		// recipient failed answers again (at-least-once).
+		// everything else, plain mail included, is stored below. An answered
+		// booking is recorded in delivered_destinations, so a retry after a later
+		// recipient failed does not answer it again.
 		if p.resourceBookings != nil && !env.DiscardNormal && !strings.EqualFold(targetMailbox, "Junk") {
 			if !booking.looked {
 				booking.looked = true
