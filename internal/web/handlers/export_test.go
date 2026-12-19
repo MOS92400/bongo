@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -68,7 +69,11 @@ func (e *exportTestEnv) userRequest(userID, method, path string) *httptest.Respo
 	return w
 }
 
-// waitReady waits for a build to leave "building" and returns its record.
+// waitReady waits for a build to leave "building" and for its slot to be
+// freed, and returns its record. The record is written Ready before the build
+// leaves the manager's running set, so a Start straight after seeing Ready
+// can still be refused as busy; waiting for the slot keeps the next Start (and
+// the 429 checks after it) deterministic.
 func (e *exportTestEnv) waitReady(t *testing.T, target, requester, id string) export.Record {
 	t.Helper()
 	deadline := time.Now().Add(20 * time.Second)
@@ -78,6 +83,7 @@ func (e *exportTestEnv) waitReady(t *testing.T, target, requester, id string) ex
 				if rec.Status != export.StatusReady {
 					t.Fatalf("export %s ended %s", id, rec.Status)
 				}
+				e.waitSlotFree(t, target, requester, deadline)
 				return rec
 			}
 		}
@@ -85,6 +91,26 @@ func (e *exportTestEnv) waitReady(t *testing.T, target, requester, id string) ex
 	}
 	t.Fatal("export did not finish")
 	return export.Record{}
+}
+
+// waitSlotFree waits until target has no build running. The probe is a Start
+// by a requester that already has an export of target today: Start checks the
+// running build before the daily limit, so it answers ErrBusy while the slot
+// is held and ErrDaily once it is free, and starts nothing either way.
+func (e *exportTestEnv) waitSlotFree(t *testing.T, target, requester string, deadline time.Time) {
+	t.Helper()
+	for time.Now().Before(deadline) {
+		id, err := e.mgr.Start(target, requester)
+		switch {
+		case errors.Is(err, export.ErrDaily):
+			return
+		case errors.Is(err, export.ErrBusy):
+			time.Sleep(time.Millisecond)
+		default:
+			t.Fatalf("slot probe: Start = %q, %v; want ErrBusy or ErrDaily", id, err)
+		}
+	}
+	t.Fatal("export slot was not freed")
 }
 
 func (e *exportTestEnv) adminDownload(target, id string, withCtx func(*http.Request) *http.Request) *httptest.ResponseRecorder {

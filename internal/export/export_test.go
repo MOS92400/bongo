@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -379,11 +380,17 @@ func TestBuildEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sub, err := e.cals.Create("u1", &bongov1.Calendar{Name: "Feed", Subscription: &bongov1.CalendarSubscription{SourceUrl: "https://example.org/x.ics"}})
-	if err != nil {
+	// Calendar secrets: the subscription URL (which can carry a credential)
+	// and a publish token must never reach the archive.
+	if _, err := e.cals.Create("u1", &bongov1.Calendar{Name: "Feed", Subscription: &bongov1.CalendarSubscription{SourceUrl: feedSourceURL}}); err != nil {
 		t.Fatal(err)
 	}
-	_ = sub
+	// Its GUID sorts after the generated ones, so the orphan event below is
+	// still filed under Work/../Plans.
+	if _, err := e.cals.Create("u1", &bongov1.Calendar{Guid: "zz-public", Name: "Public", Components: []string{store.ComponentEvent},
+		Published: true, PublishToken: []byte(publishTokenSecret)}); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := e.evs.Create("u1", &bongov1.Event{CalendarId: cal, Title: "standup"}); err != nil {
 		t.Fatal(err)
 	}
@@ -559,6 +566,99 @@ func TestBuildEndToEnd(t *testing.T) {
 	for _, mf := range man.Files {
 		if mf.Name == "Shared" || mf.Name == "Shared book" {
 			t.Errorf("shared resource %q listed in the manifest", mf.Name)
+		}
+	}
+	if _, ok := cals["Public"]; !ok {
+		t.Errorf("published calendar not exported, so the secret check below would be vacuous")
+	}
+	// No calendar secret is in any entry, manifest.json included, in any
+	// spelling the build could plausibly write.
+	secrets := []string{
+		feedSourceURL, "feed-user:feed-pass", "feedtoken-6f1c2a",
+		publishTokenSecret,
+		hex.EncodeToString([]byte(publishTokenSecret)),
+		base64.StdEncoding.EncodeToString([]byte(publishTokenSecret)),
+		base64.RawURLEncoding.EncodeToString([]byte(publishTokenSecret)),
+	}
+	for name, zf := range files {
+		data := readEntry(t, zf)
+		for _, s := range secrets {
+			if bytes.Contains(data, []byte(s)) {
+				t.Errorf("%s holds calendar secret %q", name, s)
+			}
+		}
+	}
+}
+
+// feedSourceURL and publishTokenSecret are calendar secrets the export must
+// leave out; each part of the URL is distinctive so a partial copy is caught.
+const (
+	feedSourceURL      = "https://feed-user:feed-pass@feeds.example.org/cal.ics?token=feedtoken-6f1c2a"
+	publishTokenSecret = "publish-token-9d3e7b41"
+)
+
+// TestAdminExportHoldsOnlyTargetData checks that an export an admin starts
+// for u1 reads every store with u1's id, never the requester's: the admin's
+// own mail, events, tasks and contacts stay out and all of u1's are in.
+func TestAdminExportHoldsOnlyTargetData(t *testing.T) {
+	e := newEnv(t)
+	e.addUser("u1")
+	e.addUser("admin")
+	date := time.Date(2025, 6, 7, 8, 9, 10, 0, time.UTC)
+
+	seed := func(user string) {
+		t.Helper()
+		e.deliver(user, "INBOX", []byte("Message-ID: <"+user+"@x>\r\n\r\n"+user+"-mail-marker\r\n"), date, false)
+		cal, err := e.cals.Create(user, &bongov1.Calendar{Name: user + " calendar",
+			Components: []string{store.ComponentEvent, store.ComponentTodo}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.evs.Create(user, &bongov1.Event{CalendarId: cal, Title: user + "-event-marker"}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.tasks.Create(user, &bongov1.Task{CalendarId: cal, Summary: user + "-task-marker"}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.cons.Create(user, &bongov1.Contact{DisplayName: user,
+			VcardRaw: []byte("BEGIN:VCARD\r\nFN:" + user + "-contact-marker\r\nEND:VCARD\r\n")}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	seed("u1")
+	seed("admin")
+
+	id, err := e.m.Start("u1", "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec := e.wait("u1", id); rec.Status != StatusReady {
+		t.Fatalf("status = %s", rec.Status)
+	}
+	_, files := openZip(t, e.m.zipPath("u1", id))
+	var man Manifest
+	if err := json.Unmarshal(readEntry(t, files["manifest.json"]), &man); err != nil {
+		t.Fatal(err)
+	}
+	if man.UserID != "u1" || !man.RequestedByAdmin {
+		t.Errorf("manifest header = user %q, requested_by_admin %v; want u1, true", man.UserID, man.RequestedByAdmin)
+	}
+
+	var all []byte
+	for _, zf := range files {
+		all = append(all, readEntry(t, zf)...)
+	}
+	for _, kind := range []string{"mail", "event", "task", "contact"} {
+		if own := "u1-" + kind + "-marker"; !bytes.Contains(all, []byte(own)) {
+			t.Errorf("target's %s (%s) missing from the archive", kind, own)
+		}
+		if adm := "admin-" + kind + "-marker"; bytes.Contains(all, []byte(adm)) {
+			t.Errorf("requester's %s (%s) in the target's archive", kind, adm)
+		}
+	}
+	for _, mf := range man.Files {
+		if mf.Name == "admin calendar" {
+			t.Errorf("requester's calendar %q listed in the manifest", mf.Name)
 		}
 	}
 }

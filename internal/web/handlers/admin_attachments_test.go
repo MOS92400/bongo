@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"errors"
+	"html"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -9,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bongo-project/bongo/internal/i18n"
 	"github.com/bongo-project/bongo/internal/store"
 	"github.com/bongo-project/bongo/internal/web/middleware"
 	bongov1 "github.com/bongo-project/bongo/proto/bongo/v1"
@@ -172,6 +174,33 @@ func TestAttachmentPolicySaveStoresNormalised(t *testing.T) {
 	e.do(http.MethodPost, "example.com", globalAdminScope(), form)
 	if p, _ := e.pol.Get("example.com"); p == nil || p.Enabled {
 		t.Errorf("policy should be disabled: %+v", p)
+	}
+}
+
+// A Beta locale is labelled in the notice language selector, as it is in
+// Settings > Language: formFor carries the flag through to the template.
+func TestAttachmentPolicyLanguageSelectorLabelsBeta(t *testing.T) {
+	e := newAttEnv(t, nil)
+	e.h.locales = func() []i18n.LocaleInfo {
+		return []i18n.LocaleInfo{
+			{Code: "en", Name: "English"},
+			{Code: "pt-BR", Name: "Português (Brasil)", Beta: true},
+		}
+	}
+	f := e.h.formFor("example.com", nil)
+	if len(f.Languages) != 2 || f.Languages[0].Beta || !f.Languages[1].Beta {
+		t.Errorf("form languages = %+v, want only pt-BR marked Beta", f.Languages)
+	}
+	w := e.do(http.MethodGet, "example.com", globalAdminScope(), nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status %d", w.Code)
+	}
+	body := html.UnescapeString(w.Body.String())
+	if !strings.Contains(body, `<option value="pt-BR">Português (Brasil) (beta)</option>`) {
+		t.Errorf("page lacks the labelled pt-BR beta option")
+	}
+	if !strings.Contains(body, `<option value="en">English</option>`) {
+		t.Errorf("page lacks the plain English option")
 	}
 }
 

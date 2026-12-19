@@ -25,6 +25,9 @@ type AdminAttachmentsHandler struct {
 	policies *store.AttachmentPolicyStore
 	pebble   *store.PebbleStore
 	logger   *slog.Logger
+	// locales lists the languages the notice selector offers. It is
+	// i18n.AvailableLocales; tests swap it to show a Beta locale.
+	locales func() []i18n.LocaleInfo
 }
 
 // NewAdminAttachmentsHandler creates the handler.
@@ -32,7 +35,7 @@ func NewAdminAttachmentsHandler(policies *store.AttachmentPolicyStore, pebble *s
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &AdminAttachmentsHandler{policies: policies, pebble: pebble, logger: logger}
+	return &AdminAttachmentsHandler{policies: policies, pebble: pebble, logger: logger, locales: i18n.AvailableLocales}
 }
 
 // Show renders the policy of one domain.
@@ -111,7 +114,7 @@ func (h *AdminAttachmentsHandler) scoped(w http.ResponseWriter, r *http.Request)
 
 func (h *AdminAttachmentsHandler) formFor(domain string, pol *bongov1.AttachmentPolicy) templates.AttachmentPolicyForm {
 	f := templates.AttachmentPolicyForm{Domain: domain, Action: store.AttachmentActionStrip}
-	for _, l := range i18n.AvailableLocales() {
+	for _, l := range h.locales() {
 		f.Languages = append(f.Languages, templates.LocaleOption{Code: l.Code, Name: l.Name, Beta: l.Beta})
 	}
 	if pol == nil {
