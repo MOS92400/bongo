@@ -729,6 +729,51 @@ func TestRestoreRefusals(t *testing.T) {
 	unlock()
 }
 
+// A deleted account whose backup is still present is not restored into: the
+// restore refuses with ErrAccountNotFound before writing anything, never
+// recreates the profile and never falls back to the backup's old user id.
+// Unlike the ghost case in TestRestoreRefusals, the address here has a backup.
+func TestRestoreIntoDeletedAccountRefused(t *testing.T) {
+	tests := []struct {
+		name   string
+		delete []string
+	}{
+		{"profile and address gone", []string{"/user/" + rUser + "/profile", "/system/address/alice@example.com"}},
+		{"profile gone, address record left", []string{"/user/" + rUser + "/profile"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newREnv(t)
+			e.deliver(t, "INBOX", 0)
+			if m := e.backup(t); m == nil {
+				t.Fatal("setup: no backup run")
+			}
+			for _, k := range tt.delete {
+				if err := e.ps.Delete([]byte(k)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			e.app.mu.Lock()
+			before := len(e.app.log)
+			e.app.mu.Unlock()
+
+			res, err := e.restore(t, RestoreRequest{})
+			if !errors.Is(err, ErrAccountNotFound) {
+				t.Fatalf("restore into a deleted account: %+v, %v; want ErrAccountNotFound", res, err)
+			}
+			e.app.mu.Lock()
+			wrote := slices.Clone(e.app.log[before:])
+			e.app.mu.Unlock()
+			if len(wrote) != 0 {
+				t.Errorf("refused restore applied commands: %v", wrote)
+			}
+			if _, err := e.ps.Get([]byte("/user/" + rUser + "/profile")); !errors.Is(err, store.ErrNotFound) {
+				t.Errorf("profile after refused restore: %v, want not found", err)
+			}
+		})
+	}
+}
+
 func TestRestoreAmbiguousAndRecreatedAccount(t *testing.T) {
 	e := newREnv(t)
 	e.deliver(t, "INBOX", 0)

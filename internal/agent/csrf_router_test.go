@@ -219,6 +219,8 @@ func TestProductionRouterCSRFGroup(t *testing.T) {
 		}},
 		{"account export", "/settings/export", func(string) url.Values { return url.Values{} }},
 		{"admin user export", "/admin/users/missing/export", func(string) url.Values { return url.Values{} }},
+		{"admin reset password", "/admin/users/missing/reset-password", func(string) url.Values { return url.Values{} }},
+		{"admin reset 2fa", "/admin/users/missing/reset-2fa", func(string) url.Values { return url.Values{} }},
 	}
 	// Every settings area page: an empty form changes nothing once accepted.
 	for _, area := range store.SettingsAreas {

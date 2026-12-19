@@ -260,3 +260,41 @@ func TestSearchFailureShowsErrorAndLogsClass(t *testing.T) {
 		t.Errorf("query text leaked into the log: %s", logs)
 	}
 }
+
+// A query the index itself rejects fails with an error whose text holds the
+// query (an invalid regular expression is quoted back by the regexp parser).
+// Only the class reaches the log; the page shows the search error.
+func TestSearchFailureLogDoesNotCarryQueryText(t *testing.T) {
+	lb := &logBuffer{}
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(lb, nil)))
+	t.Cleanup(func() { slog.SetDefault(old) })
+
+	f := newSearchFixture(t)
+	f.seed("user1", "INBOX", "g-1", 100)
+
+	// body:/secretquerytext(/ parses as a regexp query, so the store's
+	// fallback never runs; bleve refuses the unclosed group at search time.
+	req := httptest.NewRequest(http.MethodGet, "/search?q=body%3A%2Fsecretquerytext%28%2F", nil)
+	req.Header.Set("X-Test-User", "user1")
+	w := httptest.NewRecorder()
+	f.srouter.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d", w.Code)
+	}
+	if !strings.Contains(w.Body.String(), "Search could not be run") {
+		t.Errorf("error text missing: %s", w.Body.String())
+	}
+	logs := lb.sb.String()
+	for _, want := range []string{"web: search failed", "user_id=user1", "error_class=search"} {
+		if !strings.Contains(logs, want) {
+			t.Errorf("log missing %q: %s", want, logs)
+		}
+	}
+	for _, leak := range []string{"secretquerytext", "error="} {
+		if strings.Contains(logs, leak) {
+			t.Errorf("log carries %q: %s", leak, logs)
+		}
+	}
+}

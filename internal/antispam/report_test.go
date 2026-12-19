@@ -212,6 +212,48 @@ func TestLearnerSendsReports(t *testing.T) {
 	}
 }
 
+// TestLearnerNeverFollowsARedirect pins that the controller password and the
+// reported message stay with learn_url: a 3xx from the controller is the
+// answer, not a pointer to another host.
+func TestLearnerNeverFollowsARedirect(t *testing.T) {
+	other := newLearnServer(t, http.StatusOK)
+	controller := &learnServer{}
+	controller.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		controller.mu.Lock()
+		controller.calls = append(controller.calls, learnCall{r.URL.Path, r.Header.Get("Password"), r.Header.Get("Content-Type"), string(body)})
+		controller.mu.Unlock()
+		http.Redirect(w, r, other.URL+r.URL.Path, http.StatusTemporaryRedirect)
+	}))
+	t.Cleanup(controller.Close)
+	var logs lockedBuffer
+	l := NewLearner(controller.URL, "s3cret", slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(l.Close)
+
+	l.Enqueue([]byte("reported body"), true)
+	controller.wait(t, 1)
+	// One worker sends in order, so once the second report reaches the
+	// controller the first one, and any redirect it would follow, is done.
+	l.Enqueue([]byte("second body"), false)
+	controller.wait(t, 2)
+
+	other.mu.Lock()
+	n := len(other.calls)
+	sawPassword := false
+	for _, c := range other.calls {
+		if c.password != "" {
+			sawPassword = true
+		}
+	}
+	other.mu.Unlock()
+	if n != 0 {
+		t.Fatalf("redirect target received %d requests, want none (Password header present: %v)", n, sawPassword)
+	}
+	if strings.Contains(logs.String(), "s3cret") {
+		t.Error("the controller password reached the log")
+	}
+}
+
 func TestReporterFeedsTheLearnerOnlyWhenItTrains(t *testing.T) {
 	e := newReportEnv(t)
 	e.deliver(t, "u1", "g1")

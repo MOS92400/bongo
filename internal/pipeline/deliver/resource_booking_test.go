@@ -18,11 +18,17 @@ type fakeBookings struct {
 	stored  []int
 	store   *mockApplier
 	handled bool
+	// resources, when set, limits handled to these user ids, as the real
+	// answerer handles only resource accounts.
+	resources map[string]bool
 }
 
 func (f *fakeBookings) AnswerBooking(userID, sender string, _ []byte, ctMethod string) bool {
 	f.calls = append(f.calls, bookingCall{userID, sender, ctMethod})
 	f.stored = append(f.stored, len(f.store.commands))
+	if f.resources != nil && !f.resources[userID] {
+		return false
+	}
 	return f.handled
 }
 

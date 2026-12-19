@@ -73,6 +73,8 @@ func TestResetPasswordRefusals(t *testing.T) {
 		wantMsg string
 	}{
 		{"mismatch", url.Values{"mode": {"set"}, "new_password": {"abcdefgh1"}, "confirm_password": {"abcdefgh2"}}, "do not match"},
+		{"empty confirm", url.Values{"mode": {"set"}, "new_password": {"abcdefgh1"}, "confirm_password": {""}}, "do not match"},
+		{"confirm missing", url.Values{"mode": {"set"}, "new_password": {"abcdefgh1"}}, "do not match"},
 		{"short", url.Values{"mode": {"set"}, "new_password": {"abc"}, "confirm_password": {"abc"}}, "at least 8"},
 		{"over 72 bytes", url.Values{"mode": {"set"}, "new_password": {long}, "confirm_password": {long}}, "72 bytes"},
 		{"empty", url.Values{"mode": {"set"}}, "at least 8"},
@@ -183,6 +185,7 @@ func TestAdminCreateUserPasswordRefusals(t *testing.T) {
 		wantMsg     string
 	}{
 		{"mismatch", "abcdefgh1", "abcdefgh2", "do not match"},
+		{"empty confirm", "abcdefgh1", "", "do not match"},
 		{"short", "abc", "abc", "at least 8"},
 		{"empty", "", "", "at least 8"},
 		{"over 72 bytes", long, long, "72 bytes"},

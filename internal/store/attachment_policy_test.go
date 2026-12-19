@@ -89,6 +89,13 @@ func TestNormalizeAttachmentPolicy(t *testing.T) {
 		{"mime long", &bongov1.AttachmentPolicy{Action: "strip", BlockedMimeTypes: []string{"a/" + strings.Repeat("b", 130)}}, "mime_types"},
 		{"bad language", &bongov1.AttachmentPolicy{Action: "strip", Language: "xx"}, "language"},
 		{"good language", &bongov1.AttachmentPolicy{Action: "strip", Language: "fr"}, ""},
+		{"good language with region", &bongov1.AttachmentPolicy{Action: "strip", Language: "pt-BR"}, ""},
+		// Only an exact offered code is stored: the admin selector matches
+		// by code, so another spelling of an offered locale is refused.
+		{"underscore language", &bongov1.AttachmentPolicy{Action: "strip", Language: "pt_BR"}, "language"},
+		{"lowercase region", &bongov1.AttachmentPolicy{Action: "strip", Language: "pt-br"}, "language"},
+		{"uppercase language", &bongov1.AttachmentPolicy{Action: "strip", Language: "FR"}, "language"},
+		{"region not offered", &bongov1.AttachmentPolicy{Action: "strip", Language: "pt-PT"}, "language"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

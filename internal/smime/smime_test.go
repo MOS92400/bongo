@@ -149,6 +149,8 @@ type signOpts struct {
 	digest  asn1.ObjectIdentifier
 	parents []*x509.Certificate
 	extra   []*x509.Certificate
+	// attached leaves the signed content inside the PKCS#7 blob.
+	attached bool
 }
 
 func detachedSig(t *testing.T, content []byte, signer testCert, o signOpts) []byte {
@@ -167,7 +169,9 @@ func detachedSig(t *testing.T, content []byte, signer testCert, o signOpts) []by
 	for _, c := range o.extra {
 		sd.AddCertificate(c)
 	}
-	sd.Detach()
+	if !o.attached {
+		sd.Detach()
+	}
 	der, err := sd.Finish()
 	if err != nil {
 		t.Fatal(err)
@@ -307,6 +311,32 @@ func TestVerifyTamperedLF(t *testing.T) {
 	got := testVerifier(poolOf(ca)).Verify(context.Background(), []byte(msg), "alice@example.org", time.Now())
 	if got.Status != Invalid || got.Reason != BadSignature {
 		t.Fatalf("got %+v", got)
+	}
+}
+
+// A signature with attached content must never vouch for a different displayed
+// first part: the verdict is bound to the displayed bytes, so whatever the blob
+// embeds is replaced by the first part before verifying.
+func TestVerifyAttachedSignatureOverOtherPart(t *testing.T) {
+	ca := newCA(t, "Root")
+	leaf := ca.issue(t, leafOpts{email: "alice@example.org", cn: "Alice"})
+	sig := detachedSig(t, []byte(signedPart), leaf, signOpts{attached: true})
+	const forgedPart = "Content-Type: text/plain; charset=utf-8\r\n\r\nPay the attacker.\r\n"
+	v := testVerifier(poolOf(ca))
+
+	forged := v.Verify(context.Background(), []byte(signedMessage("alice@example.org", forgedPart, sig)), "alice@example.org", time.Now())
+	if forged.Status == Valid {
+		t.Fatalf("attached signature over another part verified as valid for the displayed part: %+v", forged)
+	}
+	if forged.Status != Invalid || forged.Reason != BadSignature {
+		t.Fatalf("forged part: got %+v, want Invalid BadSignature", forged)
+	}
+
+	// Same bytes displayed as were signed: the embedded copy is replaced by
+	// identical content, so the signature checks out.
+	same := v.Verify(context.Background(), []byte(signedMessage("alice@example.org", signedPart, sig)), "alice@example.org", time.Now())
+	if same.Status != Valid {
+		t.Fatalf("attached signature over the displayed part: got %+v, want Valid", same)
 	}
 }
 
