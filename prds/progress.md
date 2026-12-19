@@ -2258,3 +2258,8 @@ Asked about the tag, the operator reversed decision 21: both findings fixed firs
   - config check: same-verdict-as-serve (check could skip the fetch-key placement gate); the startup WARN call can be dropped; the single deprecation table can be bypassed (the shipped-table test is vacuous while the table is empty); experimentalKeys removals; deprecated-block leaf marking in the reference; a Defaults() value not stated in a doc comment.
 - Comments: one comment in internal/config/reference_test.go reworded (pointed at unnamed "1.x config work"); the Phase 58 files carried no task scaffolding.
 - PATTERN: [sweep] A sweep of release tooling should run the artifact, not only the generator: HB-4 was a real bug that every unit test passed.
+
+## 2026-12-19 — 60.8 Close the 13 coverage gaps from the Phase 58 sweep (PKG-1, PKG-3, PKG-4, INV-1, INV-2, INV-4, INV-7 and six config-check items, progress.md 2026-12-19) — DONE
+
+- 2026-12-19. All 13 gaps have tests that fail under the sweep's break: package-release.sh defaults, README guard and a new host-binary version self-check (PKG-1/3/4); upgrade test fails under CI instead of skipping, -run/-skip names, compatibility doc floor tied to upgradeFromTag (INV-1/2/4); six config-check items. INV-7 was an equivalent mutant (cluster.raft.data_dir is a no-op: the Raft log lives in Pebble); the test now asserts the new build's Raft log and applied index reach the old ones, caught with an in-memory log store
+- PATTERN: [sweep] Before trusting a mutation finding about config, check the key is read at all: INV-7's raft.data_dir was a no-op in both versions
