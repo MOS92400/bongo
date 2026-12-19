@@ -29,6 +29,7 @@ import (
 	"github.com/emersion/go-imap/v2"
 
 	"github.com/bongo-project/bongo/internal/agent"
+	"github.com/bongo-project/bongo/internal/cluster"
 	"github.com/bongo-project/bongo/internal/config"
 	"github.com/bongo-project/bongo/internal/settings"
 	"github.com/bongo-project/bongo/internal/store"
@@ -94,10 +95,7 @@ func buildOldBinary(t *testing.T) string {
 	t.Helper()
 	skip := func(format string, args ...any) {
 		t.Helper()
-		if os.Getenv("CI") != "" {
-			t.Fatalf(format, args...)
-		}
-		t.Skipf(format, args...)
+		skipOrFailUnderCI(t, format, args...)
 	}
 	if _, err := exec.LookPath("git"); err != nil {
 		skip("git is not available: %v", err)
@@ -353,6 +351,22 @@ func readMarkers(t *testing.T, dataDir string) map[string]bool {
 	return markersIn(t, ps.Get)
 }
 
+// readRaftIndexes returns the applied index and the Raft log's last index the
+// old binary left in Pebble.
+func readRaftIndexes(t *testing.T, dataDir string) (applied, last uint64) {
+	t.Helper()
+	ps, err := store.NewPebbleStore(filepath.Join(dataDir, "pebble"))
+	if err != nil {
+		t.Fatalf("open pebble: %v", err)
+	}
+	defer ps.Close()
+	last, err = cluster.NewRaftStore(ps).LastIndex()
+	if err != nil {
+		t.Fatalf("raft last index: %v", err)
+	}
+	return cluster.AppliedIndex(ps), last
+}
+
 func markersIn(t *testing.T, get func([]byte) ([]byte, error)) map[string]bool {
 	t.Helper()
 	out := map[string]bool{}
@@ -391,6 +405,11 @@ func blobLayout(t *testing.T, dataDir string) (oneLevel, twoLevel int) {
 // TestUpgradeFromV017 starts the oldest supported release on a seeded data
 // directory, stops it, and starts the current build on the same data and Raft
 // directories. docs/compatibility.md names this test.
+//
+// The Raft log and stable store live in Pebble and the snapshots under
+// {data_dir}/raft-snapshots; cluster.raft.data_dir is a no-op key in v0.17.0
+// and now. The test therefore proves the old Raft state was read by comparing
+// Raft's last index and the applied index before and after the upgrade.
 func TestUpgradeFromV017(t *testing.T) {
 	const (
 		secret           = "upgrade-test-secret-0123456789abcdef"
@@ -568,8 +587,13 @@ func TestUpgradeFromV017(t *testing.T) {
 			t.Errorf("after the old run: migration marker %s is missing", m)
 		}
 	}
+	oldApplied, oldLast := readRaftIndexes(t, dataDir)
+	if oldApplied == 0 || oldLast < oldApplied {
+		t.Fatalf("after the old run: applied index %d, Raft last index %d", oldApplied, oldLast)
+	}
 
 	// The new build on the same data directory AND the same Raft directory.
+	// Pebble holds the Raft log, so the data directory is what carries it.
 	cfg2 := nodeRestoreConfigRaft(t, dataDir, raftDir)
 	cfg2.Web.SessionSecret = secret
 	cfg2.POP3.Enabled = true
@@ -579,12 +603,24 @@ func TestUpgradeFromV017(t *testing.T) {
 	cfg2.Cluster.Raft.Port, cfg2.Server.ControlAddr = cfg.Cluster.Raft.Port, cfg.Server.ControlAddr
 	logs := &lockedBuffer{}
 	logger := slog.New(slog.NewTextHandler(io.MultiWriter(os.Stderr, logs), &slog.HandlerOptions{Level: slog.LevelInfo}))
-	var markers map[string]bool
+	var (
+		markers  map[string]bool
+		bootLast uint64
+	)
 	b, cancel, done := sharedStartAgentWith(t, cfg2, logger, func(a *agent.Agent) error {
 		markers = markersIn(t, a.GetKey)
+		bootLast = a.Raft.Raft.LastIndex()
 		return nil
 	})
 	defer stopNode(t, cancel, done)
+	// A new build that started a fresh Raft log would bootstrap at index 1 and
+	// skip every new entry up to the old applied index.
+	if bootLast < oldLast {
+		t.Errorf("the new build's Raft log ends at %d, the old one at %d: the v0.17 Raft log was not read", bootLast, oldLast)
+	}
+	if got := cluster.AppliedIndex(b.Store); got < oldApplied {
+		t.Errorf("applied index after the upgrade is %d, below the old %d", got, oldApplied)
+	}
 	for m, ok := range markers {
 		if !ok {
 			t.Errorf("before the new build ran: migration marker %s is missing", m)
