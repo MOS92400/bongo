@@ -62,6 +62,28 @@ if [ -n "${PLATFORMS}" ]; then
   templ generate >/dev/null
 fi
 
+# go build accepts -X for a symbol that does not exist without a word, so a
+# wrong VERSION_PKG would ship binaries that all report "dev". Every binary gets
+# the same LDFLAGS: build the server once for this machine and check that it
+# reports the requested version before packaging anything.
+check_dir="$(mktemp -d)"
+trap 'rm -rf "${check_dir}"' EXIT
+HOST_GOOS="$(go env GOHOSTOS)"
+HOST_GOARCH="$(go env GOHOSTARCH)"
+check_bin="${check_dir}/bongo$(GOOS="${HOST_GOOS}" go env GOEXE)"
+echo "Checking the version baked into the binaries..."
+CGO_ENABLED=0 GOOS="${HOST_GOOS}" GOARCH="${HOST_GOARCH}" \
+  go build -trimpath -ldflags "${LDFLAGS}" -o "${check_bin}" ./cmd/bongo
+reported="$("${check_bin}" version)"
+case "${reported}" in
+  "bongo ${VERSION} "*) ;;
+  *)
+    echo "ERROR: a binary built for ${VERSION} reports '${reported}'." >&2
+    echo "       Check VERSION_PKG (${VERSION_PKG}) against internal/version." >&2
+    exit 1
+    ;;
+esac
+
 for platform in ${PLATFORMS}; do
   GOOS="${platform%/*}"
   GOARCH="${platform#*/}"

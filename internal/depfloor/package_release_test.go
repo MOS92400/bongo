@@ -17,20 +17,7 @@ import (
 // targets only (no server zips, so no templ) into a temp dist directory and
 // checks the zip names and contents.
 func TestPackageReleaseImportZips(t *testing.T) {
-	if testing.Short() {
-		t.Skip("builds binaries")
-	}
-	if runtime.GOOS == "windows" {
-		t.Skip("script needs bash")
-	}
-	if _, err := exec.LookPath("bash"); err != nil {
-		t.Skip("bash not installed")
-	}
-	_, zipErr := exec.LookPath("zip")
-	_, pyErr := exec.LookPath("python3")
-	if zipErr != nil && pyErr != nil {
-		t.Skip("neither zip nor python3 installed")
-	}
+	skipUnlessPackagingTools(t)
 
 	root, err := filepath.Abs("../..")
 	if err != nil {
@@ -119,5 +106,25 @@ func TestPackageReleaseImportZips(t *testing.T) {
 				t.Error("binary is empty")
 			}
 		})
+	}
+}
+
+// skipUnlessPackagingTools skips tests that run package-release.sh where the
+// script cannot run.
+func skipUnlessPackagingTools(t *testing.T) {
+	t.Helper()
+	if testing.Short() {
+		t.Skip("builds binaries")
+	}
+	if runtime.GOOS == "windows" {
+		t.Skip("script needs bash")
+	}
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("bash not installed")
+	}
+	_, zipErr := exec.LookPath("zip")
+	_, pyErr := exec.LookPath("python3")
+	if zipErr != nil && pyErr != nil {
+		t.Skip("neither zip nor python3 installed")
 	}
 }
