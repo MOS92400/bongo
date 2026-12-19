@@ -111,6 +111,48 @@ func TestVerify(t *testing.T) {
 	}
 }
 
+// A server that ignores the filter returns its only user entry for any login.
+// Verify must check that entry's mail attribute itself, so another entry's
+// password never opens the login's account.
+func TestVerifyRequiresMailEqualToLogin(t *testing.T) {
+	const bobDN = "uid=bob,ou=people,dc=example,dc=com"
+	tests := []struct {
+		name, mail string
+	}{
+		{"exact mail", "bob@a.test"},
+		{"mail with spaces and other case", " BOB@a.test "},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			srv := ldaptest.New(t, []ldaptest.Entry{
+				{DN: svcDN, Password: svcPass},
+				{DN: bobDN, Password: "bob-pw", Attrs: map[string][]string{
+					"mail": {tt.mail}, "objectClass": {"person"},
+				}},
+			}, ldaptest.WithIgnoreFilter())
+			d, _ := newDir(t, srv, nil)
+
+			e, err := d.Verify("alice@a.test", "bob-pw")
+			if !errors.Is(err, ErrBadCredentials) {
+				t.Fatalf("login onto another entry: err = %v, want ErrBadCredentials (entry %+v)", err, e)
+			}
+			if e != (Entry{}) {
+				t.Fatalf("login onto another entry returned an entry: %+v", e)
+			}
+			if n := countPrefix(srv.Ops(), "bind:"+bobDN); n != 0 {
+				t.Fatalf("bound as the other entry %d times: %v", n, srv.Ops())
+			}
+
+			// The same server answers the entry's own login, so the refusal
+			// above is not vacuous.
+			e, err = d.Verify("bob@a.test", "bob-pw")
+			if err != nil || e.DN != bobDN {
+				t.Fatalf("own login: entry %+v, err %v", e, err)
+			}
+		})
+	}
+}
+
 func TestVerifyRefusesBeforeAnyNetwork(t *testing.T) {
 	tests := []struct{ name, login, pw string }{
 		{"filter injection", "*)(uid=*", "pw"},

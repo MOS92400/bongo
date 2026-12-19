@@ -15,6 +15,8 @@ func TestValidateNewPassword(t *testing.T) {
 		{"ok 8 multibyte chars", strings.Repeat("é", 8), strings.Repeat("é", 8), ""},
 		{"mismatch", "correct horse", "correct hors", PasswordMismatch},
 		{"mismatch beats short", "abc", "abd", PasswordMismatch},
+		{"empty confirm", "correct horse", "", PasswordMismatch},
+		{"empty password, confirm set", "", "correct horse", PasswordMismatch},
 		{"short", "1234567", "1234567", PasswordTooShort},
 		{"empty", "", "", PasswordTooShort},
 		{"73 bytes", strings.Repeat("a", 73), strings.Repeat("a", 73), PasswordTooLong},

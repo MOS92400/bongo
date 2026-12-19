@@ -187,6 +187,35 @@ func TestLocalAdminKeepsWorkingWithDirectoryDown(t *testing.T) {
 	login(t)
 }
 
+// A local account whose address also names a directory entry is verified only
+// against its stored hash: the directory password of that entry never opens it,
+// and a wrong local password never falls through to a bind.
+func TestLocalAccountNeverFallsThroughToDirectory(t *testing.T) {
+	e := newDirEnv(t, nil, dirEntries())
+	e.user(t, "u-carol", "carol@example.com", "local-pw")
+	e.srv.ResetOps()
+
+	if _, err := e.la.Authenticate("carol@example.com", "carol-pw"); !errors.Is(err, ErrBadCredentials) {
+		t.Errorf("web login with the directory password: err %v, want ErrBadCredentials", err)
+	}
+	if _, _, _, err := e.la.AuthenticateProtocol("imap", "carol@example.com", "carol-pw"); !errors.Is(err, ErrBadCredentials) {
+		t.Errorf("protocol login with the directory password: err %v, want ErrBadCredentials", err)
+	}
+	if e.la.VerifyAccountPassword(e.profileOf(t, "u-carol"), "carol-pw") {
+		t.Error("re-authentication accepted the directory password for a local account")
+	}
+	if _, err := e.la.Authenticate("carol@example.com", "nope"); !errors.Is(err, ErrBadCredentials) {
+		t.Errorf("wrong password: err %v, want ErrBadCredentials", err)
+	}
+	if ops := e.srv.Ops(); len(ops) != 0 {
+		t.Fatalf("a local account reached the directory: %v", ops)
+	}
+	// The local password still works, so the refusals above are not vacuous.
+	if _, err := e.la.Authenticate("carol@example.com", "local-pw"); err != nil {
+		t.Fatalf("local password: %v", err)
+	}
+}
+
 func TestLDAPAccountLogin(t *testing.T) {
 	tests := []struct {
 		name, login, pw string
