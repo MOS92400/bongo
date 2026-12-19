@@ -365,3 +365,16 @@ Source: [prd-1.0-criteria.md](active/prd-1.0-criteria.md). US-A1 first: the oper
 | 57.8 | US-R3: the open single-node follow-ups are closed or accepted | [prd-1.0-criteria.md](active/prd-1.0-criteria.md) | DONE | 2026-12-17. 87 items triaged (PRD 8.3): 14 fixed (panic recover, spool/blob fsync, recipient lookup retry, missing index dirs, GC shutdown, lazy SQLite, receive time, GAL disabled accounts, bulk logs, empty calendar export, docs, two flakes, soak raft_log), 17 already fixed, 36 accepted, 4 to 2.0, 17 for the operator |
 
 ## Phase 58: v0.21.0, the 1.0 release candidate (1.0 PRD Phase C) — 6 tasks completed 2026-12-17 (see [TASKS-archive.md](TASKS-archive.md))
+
+## Phase 60: v0.21 to 1.0 (1.0 PRD Phase Q)
+
+| # | Task | PRD | Status | Notes |
+|---|------|-----|--------|-------|
+| 60.1 | US-Q4: SECURITY.md Known limitations says a single node is the supported configuration for 1.x and clustering is experimental until 2.0 | [prd-1.0-criteria.md](active/prd-1.0-criteria.md) | TODO | Size S. Worker |
+| 60.2 | US-Q4: mutation sweeps for Phases 47-57, one per release: v0.17 (47-48), v0.18 (49-52), v0.19 (53-56), v0.20 (57) | [prd-1.0-criteria.md](active/prd-1.0-criteria.md) | TODO | Size L. Orchestrator |
+| 60.3 | US-Q4: norman verify over the 1.0 PRD and the v0.18 part of the v0.17 PRD, with no unrecorded PARTIAL or FAIL | [prd-1.0-criteria.md](active/prd-1.0-criteria.md) | TODO | Size M. Orchestrator. Needs: 60.2 |
+| 60.4 | US-Q4: put the compatibility document on bongo-project.org with the website sync | [prd-1.0-criteria.md](active/prd-1.0-criteria.md) | TODO | Size S. Release step, needs the operator's go |
+| 60.5 | US-Q3: list the de, es and fr strings added since each language's last review and open one review issue per language | [prd-1.0-criteria.md](active/prd-1.0-criteria.md) | TODO | Size S, then waiting. Worker |
+| 60.6 | US-Q2: draft the public call for a security review (mail edge, web authentication, sharing, admin pages) and say in SECURITY.md where findings go | [prd-1.0-criteria.md](active/prd-1.0-criteria.md) | TODO | Size S, then waiting. Draft only; posting needs the operator's approval |
+| 60.7 | US-Q1: run the load tests on the release candidate and publish the results page, with before and after figures for Phases S and P | [prd-1.0-criteria.md](active/prd-1.0-criteria.md) | TODO | Size M. Absorbs 37.16. Needs the operator's VMs and approval |
+| 60.8 | Close the 13 coverage gaps from the Phase 58 sweep (PKG-1, PKG-3, PKG-4, INV-1, INV-2, INV-4, INV-7 and six config-check items, progress.md 2026-12-19) | [prd-1.0-criteria.md](active/prd-1.0-criteria.md) | TODO | Size M. Tests only; each new test shown to fail against the sweep's break |
