@@ -20,6 +20,22 @@ Include where you can:
 
 A proof of concept is useful but not required.
 
+## Security review
+
+Reviews of the single-node server are welcome. The areas that matter most are the
+mail edge (SMTP, IMAP and POP3), web authentication, sharing and the admin pages.
+The design notes list the invariants a review can check against:
+[`docs/design/mail.md`](docs/design/mail.md),
+[`docs/design/auth.md`](docs/design/auth.md),
+[`docs/design/sharing.md`](docs/design/sharing.md) and
+[`docs/design/settings.md`](docs/design/settings.md).
+
+A finding that is a vulnerability goes through GitHub's private vulnerability
+reporting, as described above, and not in a public issue. Each accepted finding
+is either fixed, with the reporter credited as described under Response, or
+listed under Known limitations. Clustering and the edge and agent roles are not
+part of this review until 2.0.
+
 ## Response
 
 This is a small project with a single maintainer, so no fixed response time is
@@ -47,8 +63,11 @@ review, both directly on the internet and behind a reverse proxy. Three
 adversarial code reviews covered the mail edge, web authentication, storage and
 cluster paths, followed by the hardening releases v0.9.0 to v0.12.0; their
 findings are fixed or listed here.
+A single node is the supported configuration for 1.x; see
+[docs/compatibility.md](docs/compatibility.md).
 
-**Multi-node clustering is less tested.** Since v0.11.0 the Raft transport, blob
+**Multi-node clustering is experimental until 2.0.** It is less tested, and the
+1.x compatibility promise does not cover it. Since v0.11.0 the Raft transport, blob
 sync and cluster join use mutual TLS from a cluster CA, and cluster listeners have
 their own bind address. Clusters have not been run in production, there is no
 background catch-up for message bodies missed while a node was down, and nodes

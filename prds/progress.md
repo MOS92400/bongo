@@ -2263,3 +2263,8 @@ Asked about the tag, the operator reversed decision 21: both findings fixed firs
 
 - 2026-12-19. All 13 gaps have tests that fail under the sweep's break: package-release.sh defaults, README guard and a new host-binary version self-check (PKG-1/3/4); upgrade test fails under CI instead of skipping, -run/-skip names, compatibility doc floor tied to upgradeFromTag (INV-1/2/4); six config-check items. INV-7 was an equivalent mutant (cluster.raft.data_dir is a no-op: the Raft log lives in Pebble); the test now asserts the new build's Raft log and applied index reach the old ones, caught with an in-memory log store
 - PATTERN: [sweep] Before trusting a mutation finding about config, check the key is read at all: INV-7's raft.data_dir was a no-op in both versions
+
+## 2026-12-19 — 60.1 US-Q4: SECURITY.md Known limitations says a single node is the supported configuration for 1.x and clustering is experimental until 2.0 — DONE
+
+- 2026-12-19. SECURITY.md Known limitations: single node is the supported configuration for 1.x (links compatibility.md); clustering experimental until 2.0, outside the 1.x promise, existing facts kept. TestSecurityKnownLimitationsClustering pins both, fails when either is removed. Advisor PASS
+- PATTERN: [docs] Doc-pinning tests: cut the section by heading, collapse whitespace, t.Fatal on a missing heading so an empty section cannot pass
