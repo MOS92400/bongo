@@ -683,9 +683,11 @@ publicly; 1.0 is not blocked on it.
 **Size:** S.
 
 **Acceptance Criteria:**
-- [ ] `norman verify` over this PRD and the v0.18 part of the v0.17 PRD gives
+- [x] `norman verify` over this PRD and the v0.18 part of the v0.17 PRD gives
       no unrecorded PARTIAL or FAIL; the mutation sweep has run on every
-      phase.
+      phase. (60.3, `prds/verification.md`: every PARTIAL fixed in Phase 61
+      (#342) or recorded in 8.2; the v0.18 part verified 2026-11-29; sweeps
+      for Phases 43 to 58 in `prds/progress.md`)
 - [x] `SECURITY.md` "Known limitations" says single node is the supported
       configuration for 1.x and clustering is experimental until 2.0. (60.1)
 - [ ] The release follows the release checklist in CLAUDE.md, plus the
