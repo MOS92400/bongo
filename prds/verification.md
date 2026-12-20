@@ -52,7 +52,7 @@ closed by #341.
   command list in `docs/compatibility.md`, and no test compares the cobra tree with it.
 - **US-C4 c3, Homebrew tap.** v0.21.0 is published but `bongo-project/homebrew-tap` is
   empty: the push was refused (403) because the Quartermaster agent has no access to that
-  repository. The formula is generated. Needs the operator.
+  repository. Pushed on 2026-12-20 once the operator granted access.
 - **US-R3 c1, 8.3 bookkeeping.** Four 8.2 items added after the 57.8 triage have no 8.3
   disposition; the bongo-import macOS item is stale (US-C4 shipped the darwin zips); the
   load-average flake item has none.
