@@ -630,7 +630,7 @@ bongo-import worked).
       amd64 and arm64, each in its own zip, all in `SHA256SUMS`. The server
       binary stays Linux only.
 - [x] `docs/importing.md` says how to install it on each OS.
-- [ ] A Homebrew formula for bongo-import (macOS and Linux) is in the
+- [x] A Homebrew formula for bongo-import (macOS and Linux) is in the
       `bongo-project/homebrew-tap` repository. A script in this repository
       writes it from a release's `SHA256SUMS`, a test checks the output, and
       the release checklist has a step to update the tap.
@@ -644,6 +644,10 @@ release (Release Checklist step 4); that box is ticked then.
 `bongo-project/homebrew-tap`, which is still empty. The formula is generated.
 Open for the operator; until then `brew install bongo-project/tap/bongo-import`
 does not work.
+
+**Status (2026-12-20):** the operator granted access and the v0.21.0 formula
+is in `bongo-project/homebrew-tap` (ae68674); its four hashes match the
+release's `SHA256SUMS`. Done.
 
 ### Phase Q: Release quality
 
@@ -1080,7 +1084,12 @@ Not planned:
   `TestIMAPBodystructureBombSurvives/tls-listing` (internal/fetch: the forked
   child reported `protocol=false code=protocol_error`, so the error was
   classified as a protocol error but not wrapped as one). Look at the fetch
-  tests together.
+  tests together. Also on 2026-12-20 `TestShutdownIsIdempotent`
+  (internal/agent): the dev agent was not ready within the test's 10 s under
+  CI load, and the test's failure path called `Shutdown` while `Run` was still
+  setting `httpServer`, which the race detector reported. A test problem:
+  wait for `Run` to return (or cancel its context) before `Shutdown` on that
+  path.
 
 ### 8.3 US-R3 dispositions (2026-12-17)
 
