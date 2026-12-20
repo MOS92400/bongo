@@ -247,8 +247,15 @@ func (s *IMAPSession) UIDs() ([]uint32, error) {
 			return nil, err
 		}
 	}
-	slices.Sort(out)
-	return slices.Compact(out), nil
+	return sortedUIDs(out), nil
+}
+
+// sortedUIDs sorts uids ascending and drops repeats, in place. A server may
+// send them in any order, highest first included, so the sort must not be
+// quadratic on reversed input.
+func sortedUIDs(uids []uint32) []uint32 {
+	slices.Sort(uids)
+	return slices.Compact(uids)
 }
 
 // Sizes returns the RFC822.SIZE the server reports for each UID. The server may
