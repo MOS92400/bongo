@@ -1076,7 +1076,11 @@ Not planned:
 - (CI, 2026-12-19) Flaky tests, each passing on rerun:
   `TestSharedIdleSeesNewMail` (internal/imap, twice in a day) and
   `TestIMAPUIDsDescendingAreFastAndSorted` (internal/fetch, twice, a 5 s
-  timing floor under -race).
+  timing floor under -race), and on 2026-12-20
+  `TestIMAPBodystructureBombSurvives/tls-listing` (internal/fetch: the forked
+  child reported `protocol=false code=protocol_error`, so the error was
+  classified as a protocol error but not wrapped as one). Look at the fetch
+  tests together.
 
 ### 8.3 US-R3 dispositions (2026-12-17)
 
