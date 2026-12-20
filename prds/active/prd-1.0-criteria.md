@@ -659,6 +659,10 @@ release's `SHA256SUMS`. Done.
       machine size; results (message rate, connections, disk per message,
       memory) are on bongo-project.org.
 - [ ] Results include the before and after of Phases S and P.
+- [ ] Results include storage growth per account (Pebble, SQLite, Bleve and
+      blobs) at the largest size, and someone has decided whether the data
+      directory and key space can carry the 1.x promise as written (see 8.2,
+      storage at scale). Decided before 60.4 publishes the compatibility doc.
 
 #### US-Q2: An external security review of the single-node server
 **Size:** L (mostly waiting). Decision 10: a community review, asked for
