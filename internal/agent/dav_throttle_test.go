@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -61,13 +62,17 @@ func newDAVTestAuth(t *testing.T, accounts map[string]string) *auth.LocalAuth {
 	return auth.NewLocalAuth(kv, mm)
 }
 
-func davAttempt(a *auth.LocalAuth, lim *authlimit.Limiter, user, pass string) int {
+func davAttempt(a davAuthenticator, lim *authlimit.Limiter, user, pass string) int {
+	return davAttemptRec(a, lim, user, pass).Code
+}
+
+func davAttemptRec(a davAuthenticator, lim *authlimit.Limiter, user, pass string) *httptest.ResponseRecorder {
 	r := httptest.NewRequest(http.MethodGet, "/dav/", nil)
 	r.RemoteAddr = "203.0.113.50:4321"
 	r.SetBasicAuth(user, pass)
 	w := httptest.NewRecorder()
 	davBasicAuth(w, r, a, lim, "test", slog.New(slog.NewTextHandler(io.Discard, nil)))
-	return w.Code
+	return w
 }
 
 // A success as another account must not reset the per-IP counter.
@@ -106,5 +111,50 @@ func TestDAVBasicAuthOwnSuccessForgivesOwnFailures(t *testing.T) {
 		if code := davAttempt(a, lim, "alice@example.com", "typo"); code != http.StatusUnauthorized {
 			t.Fatalf("typo status = %d, want 401 (own failures forgiven)", code)
 		}
+	}
+}
+
+// busyDAVAuth stands in for a saturated password-check gate while busy is set.
+type busyDAVAuth struct {
+	*auth.LocalAuth
+	busy atomic.Bool
+}
+
+func (b *busyDAVAuth) AuthenticateDAV(user, pass string) (string, *bongov1.UserProfile, string, error) {
+	if b.busy.Load() {
+		return "", nil, "", auth.ErrBusy
+	}
+	return b.LocalAuth.AuthenticateDAV(user, pass)
+}
+
+// A busy node answers 503 with Retry-After and no challenge, counts no
+// failure, and accepts the right password once the gate clears.
+func TestDAVBasicAuthBusyIsNotAFailure(t *testing.T) {
+	a := &busyDAVAuth{LocalAuth: newDAVTestAuth(t, map[string]string{"alice@example.com": "right"})}
+	lim := authlimit.New(davMaxAuthFailures, time.Minute)
+	a.busy.Store(true)
+
+	for range 3 * davMaxAuthFailures {
+		w := davAttemptRec(a, lim, "alice@example.com", "right")
+		if w.Code != http.StatusServiceUnavailable {
+			t.Fatalf("busy status = %d, want 503", w.Code)
+		}
+		if got := w.Header().Get("Retry-After"); got != "5" {
+			t.Fatalf("Retry-After = %q, want 5", got)
+		}
+		if got := w.Header().Get("WWW-Authenticate"); got != "" {
+			t.Fatalf("WWW-Authenticate = %q, want none on a busy answer", got)
+		}
+	}
+	if lim.Blocked("203.0.113.50") {
+		t.Fatal("busy refusals counted as failed logins")
+	}
+
+	a.busy.Store(false)
+	if code := davAttempt(a, lim, "alice@example.com", "right"); code != http.StatusOK {
+		t.Fatalf("login after the gate cleared = %d, want 200", code)
+	}
+	if code := davAttempt(a, lim, "alice@example.com", "wrong"); code != http.StatusUnauthorized {
+		t.Fatalf("bad password after busy = %d, want 401", code)
 	}
 }

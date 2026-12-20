@@ -77,8 +77,9 @@ The `bongo` commands and their flags are stable: `serve`, `user` (`create`,
 `list`, `reset-2fa`), `domain` (`list`), `alias` (`list`), `address`
 (`orphans`, `repair`), `mail` (`dangling`, `purge-dangling`), `queue`
 (`status`, `retry`, `drop`), `backup` (`user`, `search`), `restore` (`user`),
-`cluster` (`status`, `snapshot`), `sendmail` and `version`. `bongo-import` and
-its source subcommands are stable in the same way. A command may gain flags and
+`cluster` (`status`, `snapshot`), `config` (`check`), `sendmail` and
+`version`. `bongo-import` and its source subcommands are stable in the same
+way. A command may gain flags and
 subcommands. Output meant for people may gain columns or lines; use the exit
 code for scripting.
 

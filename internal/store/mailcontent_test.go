@@ -1,11 +1,14 @@
 package store
 
 import (
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
+	"github.com/bongo-project/bongo/internal/mimesafe"
 	bongov1 "github.com/bongo-project/bongo/proto/bongo/v1"
 )
 
@@ -93,6 +96,95 @@ func TestMailIndexContent(t *testing.T) {
 			t.Errorf("body = %q, want the quoted text", c.Body)
 		}
 	})
+}
+
+// mixedAttachmentMessage is a multipart/mixed message whose body holds
+// "quokka", a text/plain attachment holds "zeppelin" and a base64 binary
+// attachment holds "marmoset".
+func mixedAttachmentMessage() []byte {
+	bin := base64.StdEncoding.EncodeToString(append([]byte{0x00, 0x01, 0x02}, []byte(" marmoset ")...))
+	return []byte("From: a@example.test\r\nTo: b@example.test\r\nSubject: Hello\r\n" +
+		"MIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=XX\r\n\r\n" +
+		"--XX\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nquokka in the body\r\n" +
+		"--XX\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Disposition: attachment; filename=\"notes.txt\"\r\n\r\nzeppelin in a text attachment\r\n" +
+		"--XX\r\nContent-Type: application/octet-stream\r\nContent-Transfer-Encoding: base64\r\nContent-Disposition: attachment; filename=\"blob.bin\"\r\n\r\n" + bin + "\r\n" +
+		"--XX--\r\n")
+}
+
+// indexContentOf stores raw in a fresh blob store and returns its index content.
+func indexContentOf(t *testing.T, raw []byte) MailContent {
+	t.Helper()
+	bs, err := NewBlobStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	hash, err := bs.Put(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := MailIndexContent(bs, &bongov1.MailMeta{RawMessage: &bongov1.BlobRef{Hash: hash}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+func TestMailIndexContentAttachmentsNotIndexed(t *testing.T) {
+	c := indexContentOf(t, mixedAttachmentMessage())
+	if !c.HasAttachments {
+		t.Error("HasAttachments = false, want true")
+	}
+
+	sm, err := NewSearchManager(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sm.Close()
+	const user = "u1"
+	if err := sm.IndexMail(user, "g1", "Hello", "a@example.test", nil, c.Body, 1700000000, c.HasAttachments, nil); err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		word string
+		want int
+	}{
+		{"quokka", 1},
+		{"zeppelin", 0},
+		{"marmoset", 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.word, func(t *testing.T) {
+			if got := strings.Contains(c.Body, tt.word); got != (tt.want == 1) {
+				t.Errorf("Body contains %q = %v", tt.word, got)
+			}
+			res, err := sm.Search(user, tt.word, 10)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(res) != tt.want {
+				t.Errorf("Search(%q) = %d results, want %d", tt.word, len(res), tt.want)
+			}
+		})
+	}
+}
+
+func TestMailIndexContentCutsOnRuneBoundary(t *testing.T) {
+	// The cap falls one byte into the first three-byte rune.
+	raw := plainMessage(strings.Repeat("a", MaxIndexedBodyBytes-1) + strings.Repeat("\u20ac", 8))
+	env, _, err := mimesafe.ReadEnvelope(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(env.Text) <= MaxIndexedBodyBytes || utf8.RuneStart(env.Text[MaxIndexedBodyBytes]) {
+		t.Fatalf("precondition: the cap must fall inside a rune (len %d)", len(env.Text))
+	}
+	c := indexContentOf(t, raw)
+	if !utf8.ValidString(c.Body) {
+		t.Error("indexed body is not valid UTF-8")
+	}
+	if n := len(c.Body); n > MaxIndexedBodyBytes || n < MaxIndexedBodyBytes-utf8.UTFMax {
+		t.Errorf("len(Body) = %d, want within %d bytes below %d", n, utf8.UTFMax, MaxIndexedBodyBytes)
+	}
 }
 
 // BenchmarkMailIndexContent measures the blob read and MIME parse a tag change

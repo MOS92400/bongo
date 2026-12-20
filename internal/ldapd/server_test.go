@@ -35,9 +35,13 @@ type fakeBackend struct {
 	stateErr error
 	features []string
 	lists    atomic.Int32
+	busy     atomic.Bool // password-check gate saturated
 }
 
 func (f *fakeBackend) AuthenticateProtocolUncached(feature, username, password string) (string, *bongov1.UserProfile, string, error) {
+	if f.busy.Load() {
+		return "", nil, "", auth.ErrBusy
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.features = append(f.features, feature)
@@ -321,6 +325,29 @@ func TestBindLimiter(t *testing.T) {
 	}
 	if !strings.Contains(ts.logs.String(), "throttled") {
 		t.Fatal("throttling not logged")
+	}
+}
+
+// A saturated password-check gate answers busy (51), counts no failure and
+// logs no failed bind; once it clears, the right password succeeds.
+func TestBindBusyIsNotAFailure(t *testing.T) {
+	ts := startServer(t, Settings{})
+	ts.backend.busy.Store(true)
+	c := ts.dialTLS(t)
+	for range 3 * maxAuthFailures {
+		if err := c.Bind("alice@example.org", "alice-pw"); code(err) != ldap.LDAPResultBusy {
+			t.Fatalf("busy bind: %v, want code %d", err, ldap.LDAPResultBusy)
+		}
+	}
+	if ts.srv.limiter.Blocked("127.0.0.1") {
+		t.Fatal("busy refusals counted as failed binds")
+	}
+	if strings.Contains(ts.logs.String(), "bind failed") {
+		t.Fatal("busy refusal logged as a failed bind")
+	}
+	ts.backend.busy.Store(false)
+	if err := c.Bind("alice@example.org", "alice-pw"); err != nil {
+		t.Fatalf("bind after the gate cleared: %v", err)
 	}
 }
 

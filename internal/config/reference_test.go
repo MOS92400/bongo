@@ -241,14 +241,11 @@ var keyValidation = map[string]string{
 	"antispam.dmarc_monitor_only":                   "any value valid: a switch; both values are supported settings",
 	"antivirus.clamav.enabled":                      "any value valid: a switch; both values are supported settings",
 	"antivirus.clamav.socket":                       "unvalidated: a path; an unreachable socket is only found when a scan runs",
-	"pipeline.workers":                              "unvalidated: PipelineConfig.Validate exists but neither startup nor reload calls it",
 	"pipeline.poll_interval":                        "unvalidated: an unparsable duration silently falls back to the default",
-	"pipeline.max_incoming":                         "unvalidated: PipelineConfig.Validate exists but neither startup nor reload calls it",
 	"pipeline.forward_max_per_hour":                 "any value valid: zero or below is a documented setting (disables the limit or takes the default)",
 	"pipeline.forward_verify_max_per_hour":          "any value valid: zero or below is a documented setting (disables the limit or takes the default)",
-	"pipeline.stage.name":                           "unvalidated: PipelineConfig.Validate exists but neither startup nor reload calls it",
 	"pipeline.stage.enabled":                        "any value valid: a switch; both values are supported settings",
-	"pipeline.stage.backend":                        "unvalidated: PipelineConfig.Validate exists but neither startup nor reload calls it",
+	"auth.ldap.auto_provision":                      "validated: refused on the agent role (ldap.go); otherwise both values are supported settings",
 	"queue.poll_interval":                           "unvalidated: an unparsable duration silently falls back to 5s",
 	"queue.bounce_copy_postmaster":                  "any value valid: a switch; both values are supported settings",
 	"telemetry.prometheus.enabled":                  "any value valid: nothing reads it today (reload class noop)",
@@ -570,8 +567,11 @@ func TestConfigReference(t *testing.T) {
 func probeBad(t *testing.T, base func() *Config, path string) bool {
 	t.Helper()
 	cfg := base()
+	shaped := true
 	setLeafWith(t, reflect.ValueOf(cfg).Elem(), strings.Split(path, "."), func(fv reflect.Value) {
 		switch fv.Kind() {
+		case reflect.Bool, reflect.Map:
+			shaped = false
 		case reflect.Int:
 			fv.SetInt(-1)
 		case reflect.Float64:
@@ -582,7 +582,9 @@ func probeBad(t *testing.T, base func() *Config, path string) bool {
 			fv.Set(reflect.ValueOf([]string{"\x01bad"}))
 		}
 	})
-	return cfg.Validate() != nil
+	// A leaf inside a repeated block is set on a new zero element, which can
+	// fail Validate for another field; a bool must not count as probed by that.
+	return shaped && cfg.Validate() != nil
 }
 
 func TestEveryKeyHasValidationOrReason(t *testing.T) {
