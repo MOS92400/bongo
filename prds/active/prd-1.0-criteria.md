@@ -659,6 +659,10 @@ release's `SHA256SUMS`. Done.
       machine size; results (message rate, connections, disk per message,
       memory) are on bongo-project.org.
 - [ ] Results include the before and after of Phases S and P.
+- [ ] Results include storage growth per account (Pebble, SQLite, Bleve and
+      blobs) at the largest size, and someone has decided whether the data
+      directory and key space can carry the 1.x promise as written (see 8.2,
+      storage at scale). Decided before 60.4 publishes the compatibility doc.
 
 #### US-Q2: An external security review of the single-node server
 **Size:** L (mostly waiting). Decision 10: a community review, asked for
@@ -668,6 +672,10 @@ publicly; 1.0 is not blocked on it.
 - [ ] A public call for review is made. A review by someone outside the
       project covers the mail edge, web authentication, sharing and the
       admin pages; findings are fixed or listed in `SECURITY.md`.
+
+**Status (2026-12-20):** the public call is made: issue #345, posted on
+Mastodon, Bluesky, Nectvia and LinkedIn. The box is ticked once a review by
+someone outside the project is done.
 
 #### US-Q3: Translations are reviewed
 **Size:** S (mostly waiting).
@@ -1094,6 +1102,14 @@ Not planned:
   setting `httpServer`, which the race detector reported. A test problem:
   wait for `Run` to return (or cancel its context) before `Shutdown` on that
   path.
+- (operator, 2026-12-20; release scope 1.0, checked in 60.7) Storage at scale:
+  the 1.0 load test also reports storage growth per account (Pebble, SQLite,
+  Bleve and blobs) at its largest size. Expected to be fine, as earlier load
+  tests were. If it shows a problem in Pebble or the blob store, decide before
+  the compatibility doc is published (60.4) whether to change the layout (for
+  example along the lines of the original Bongo store) or loosen the
+  data-directory promise to "every 1.x upgrade migrates it automatically".
+  SQLite and Bleve formats can change within 1.x.
 
 ### 8.3 US-R3 dispositions (2026-12-17)
 
