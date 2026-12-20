@@ -2278,3 +2278,23 @@ Asked about the tag, the operator reversed decision 21: both findings fixed firs
 
 - 2026-12-19. Adversarial verify of v0.20 and v0.21 at 67f160e9 (10 agents): 41 PASS, 19 PARTIAL, 0 FAIL. Seven unrecorded PARTIALs now recorded in PRD 8.2/8.3 and planned as Phase 61 (pipeline validation, DAV/LDAP busy tests, attachments out of the index, compat command list, LOGGING.md); Homebrew tap open for the operator. Report in prds/verification.md
 - PATTERN: [verify] A Validate method with no caller outside tests is a silent gap: check the top-level Validate calls every block validator
+
+## 2026-12-20 — 61.1 Pipeline config is validated: Config.Validate calls PipelineConfig.Validate, so pipeline.workers, max_incoming, stage names and backends are refused by config check and serve — DONE
+
+- 2026-12-20, on chore/phase60-verify
+
+## 2026-12-20 — 61.2 Busy-path tests for DAV (503) and the LDAP listener (busy): the login limiter is untouched and no failure is counted — DONE
+
+- 2026-12-20, on chore/phase60-verify
+
+## 2026-12-20 — 61.3 Attachment text stays out of the search index, and the 256 KiB body truncation never cuts a UTF-8 rune — DONE
+
+- 2026-12-20, on chore/phase60-verify
+
+## 2026-12-20 — 61.4 bongo config check is in the stable command list of docs/compatibility.md, and a test compares the cobra command tree with that list — DONE
+
+- 2026-12-20, on chore/phase60-verify
+
+## 2026-12-20 — 61.5 deploy/LOGGING.md matches US-P2 (a full index queue marks the user, no wait) and US-R1 (retry and move-to-error lines) — DONE
+
+- 2026-12-20, on chore/phase60-verify

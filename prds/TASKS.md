@@ -379,12 +379,4 @@ Source: [prd-1.0-criteria.md](active/prd-1.0-criteria.md). US-A1 first: the oper
 | 60.7 | US-Q1: run the load tests on the release candidate and publish the results page, with before and after figures for Phases S and P | [prd-1.0-criteria.md](active/prd-1.0-criteria.md) | TODO | Size M. Absorbs 37.16. Needs the operator's VMs and approval |
 | 60.8 | Close the 13 coverage gaps from the Phase 58 sweep (PKG-1, PKG-3, PKG-4, INV-1, INV-2, INV-4, INV-7 and six config-check items, progress.md 2026-12-19) | [prd-1.0-criteria.md](active/prd-1.0-criteria.md) | DONE (2026-12-19) | 2026-12-19. All 13 gaps have tests that fail under the sweep's break: package-release.sh defaults, README guard and a new host-binary version self-check (PKG-1/3/4); upgrade test fails under CI instead of skipping, -run/-skip names, compatibility doc floor tied to upgradeFromTag (INV-1/2/4); six config-check items. INV-7 was an equivalent mutant (cluster.raft.data_dir is a no-op: the Raft log lives in Pebble); the test now asserts the new build's Raft log and applied index reach the old ones, caught with an in-memory log store |
 
-## Phase 61: 1.0 verification gaps (from 60.3)
-
-| # | Task | PRD | Status | Notes |
-|---|------|-----|--------|-------|
-| 61.1 | Pipeline config is validated: Config.Validate calls PipelineConfig.Validate, so pipeline.workers, max_incoming, stage names and backends are refused by config check and serve | [prd-1.0-criteria.md](active/prd-1.0-criteria.md) | TODO | Size S. US-C3 c1. Refuses configs that start today: check deploy/, docs examples and Defaults() first; upgrade note in the release notes |
-| 61.2 | Busy-path tests for DAV (503) and the LDAP listener (busy): the login limiter is untouched and no failure is counted | [prd-1.0-criteria.md](active/prd-1.0-criteria.md) | TODO | Size S. US-P3 c1. docs/design/auth.md already claims a test per protocol |
-| 61.3 | Attachment text stays out of the search index, and the 256 KiB body truncation never cuts a UTF-8 rune | [prd-1.0-criteria.md](active/prd-1.0-criteria.md) | TODO | Size S. US-P2 c2 |
-| 61.4 | bongo config check is in the stable command list of docs/compatibility.md, and a test compares the cobra command tree with that list | [prd-1.0-criteria.md](active/prd-1.0-criteria.md) | TODO | Size S. US-C1 c1 |
-| 61.5 | deploy/LOGGING.md matches US-P2 (a full index queue marks the user, no wait) and US-R1 (retry and move-to-error lines) | [prd-1.0-criteria.md](active/prd-1.0-criteria.md) | TODO | Size S. FR-log-prefixes |
+## Phase 61: 1.0 verification gaps (from 60.3) — 5 tasks completed 2026-12-20 (see [TASKS-archive.md](TASKS-archive.md))
