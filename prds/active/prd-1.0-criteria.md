@@ -1096,6 +1096,14 @@ Not planned:
   setting `httpServer`, which the race detector reported. A test problem:
   wait for `Run` to return (or cancel its context) before `Shutdown` on that
   path.
+- (operator, 2026-12-20; release scope 1.0, checked in 60.7) Storage at scale:
+  the 1.0 load test also reports storage growth per account (Pebble, SQLite,
+  Bleve and blobs) at its largest size. Expected to be fine, as earlier load
+  tests were. If it shows a problem in Pebble or the blob store, decide before
+  the compatibility doc is published (60.4) whether to change the layout (for
+  example along the lines of the original Bongo store) or loosen the
+  data-directory promise to "every 1.x upgrade migrates it automatically".
+  SQLite and Bleve formats can change within 1.x.
 
 ### 8.3 US-R3 dispositions (2026-12-17)
 
