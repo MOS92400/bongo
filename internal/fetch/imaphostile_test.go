@@ -199,22 +199,38 @@ func TestIMAPUIDsIgnoreUnrequestedAnswers(t *testing.T) {
 // 80000 messages answered in descending order, every second sequence number
 // only (so the library's sorted set cannot merge them into one range), must
 // not cost quadratic time, and come back ascending.
-func TestIMAPUIDsDescendingAreFastAndSorted(t *testing.T) {
-	const n = 80000
-	s := hostileSession(t, n, "", func(full string) string {
+// evenUIDReply answers a FETCH range with UID 3*seq for every even sequence
+// number, highest first when descending, as a hostile server may.
+func evenUIDReply(descending bool) func(string) string {
+	return func(full string) string {
 		var a, b int
 		if _, err := fmt.Sscanf(strings.TrimPrefix(strings.TrimPrefix(full, "UID "), "FETCH "), "%d:%d", &a, &b); err != nil {
 			return ""
 		}
 		var sb strings.Builder
-		for seq := b; seq >= a; seq-- {
+		line := func(seq int) {
 			if seq%2 == 0 {
 				fmt.Fprintf(&sb, "* %d FETCH (UID %d)\r\n", seq, 3*seq)
 			}
 		}
+		if descending {
+			for seq := b; seq >= a; seq-- {
+				line(seq)
+			}
+		} else {
+			for seq := a; seq <= b; seq++ {
+				line(seq)
+			}
+		}
 		return sb.String()
-	}, Limits{})
-	start := time.Now()
+	}
+}
+
+// TestIMAPUIDsDescendingAreSorted checks that a listing sent highest first
+// comes back ascending. TestSortedUIDsIsNotQuadratic covers its cost.
+func TestIMAPUIDsDescendingAreSorted(t *testing.T) {
+	const n = 80000
+	s := hostileSession(t, n, "", evenUIDReply(true), Limits{})
 	uids, err := s.UIDs()
 	if err != nil || len(uids) != n/2 {
 		t.Fatalf("uids = %d, err = %v", len(uids), err)
@@ -222,8 +238,26 @@ func TestIMAPUIDsDescendingAreFastAndSorted(t *testing.T) {
 	if !slices.IsSorted(uids) || uids[0] != 6 || uids[n/2-1] != 3*n {
 		t.Fatalf("not ascending: %v ... %v", uids[:3], uids[n/2-3:])
 	}
-	if d := time.Since(start); d > 5*time.Second {
-		t.Fatalf("took %v", d)
+}
+
+// TestSortedUIDsIsNotQuadratic sorts 200,000 reversed UIDs. slices.Sort takes
+// well under a second even under -race; a quadratic sort needs about 2e10
+// steps, minutes, so the generous limit leaves no room for a slow machine to
+// fail it.
+func TestSortedUIDsIsNotQuadratic(t *testing.T) {
+	const n = 200000
+	uids := make([]uint32, 0, n+1)
+	for u := n; u >= 1; u-- {
+		uids = append(uids, uint32(u))
+	}
+	uids = append(uids, 7)
+	start := time.Now()
+	got := sortedUIDs(uids)
+	if d := time.Since(start); d > 10*time.Second {
+		t.Fatalf("sorting %d reversed UIDs took %v", n, d)
+	}
+	if len(got) != n || !slices.IsSorted(got) || got[0] != 1 || got[n-1] != n {
+		t.Fatalf("got %d UIDs, sorted %v, first %d, last %d", len(got), slices.IsSorted(got), got[0], got[len(got)-1])
 	}
 }
 
