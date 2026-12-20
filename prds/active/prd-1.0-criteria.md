@@ -669,6 +669,10 @@ publicly; 1.0 is not blocked on it.
       project covers the mail edge, web authentication, sharing and the
       admin pages; findings are fixed or listed in `SECURITY.md`.
 
+**Status (2026-12-20):** the public call is made: issue #345, posted on
+Mastodon, Bluesky, Nectvia and LinkedIn. The box is ticked once a review by
+someone outside the project is done.
+
 #### US-Q3: Translations are reviewed
 **Size:** S (mostly waiting).
 

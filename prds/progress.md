@@ -2298,3 +2298,7 @@ Asked about the tag, the operator reversed decision 21: both findings fixed firs
 ## 2026-12-20 — 61.5 deploy/LOGGING.md matches US-P2 (a full index queue marks the user, no wait) and US-R1 (retry and move-to-error lines) — DONE
 
 - 2026-12-20, on chore/phase60-verify
+
+## 2026-12-20 — 60.6 US-Q2: draft the public call for a security review (mail edge, web authentication, sharing, admin pages) and say in SECURITY.md where findings go — DONE
+
+- 2026-12-20. Call for a security review opened as bongo-project/bongo#345 and posted by the operator on Mastodon, Bluesky, Nectvia and LinkedIn, with the translation review call (#338 to #340). US-Q2 stays open until an outside review is done
