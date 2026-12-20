@@ -5981,11 +5981,16 @@ const (
 	davBodyBudgetBytes = 64 << 20
 )
 
+// davAuthenticator is the part of auth.LocalAuth davBasicAuth uses.
+type davAuthenticator interface {
+	AuthenticateDAV(username, password string) (string, *bongov1.UserProfile, string, error)
+}
+
 // davBasicAuth authenticates a DAV request via HTTP Basic Auth with per-source-IP
 // brute-force throttling. On success it returns the user ID and true; on failure
 // it writes the response (401, or 429 once the IP is locked out) and returns
 // false.
-func davBasicAuth(w http.ResponseWriter, r *http.Request, authn *auth.LocalAuth, limiter *authlimit.Limiter, realm string, logger *slog.Logger) (string, bool) {
+func davBasicAuth(w http.ResponseWriter, r *http.Request, authn davAuthenticator, limiter *authlimit.Limiter, realm string, logger *slog.Logger) (string, bool) {
 	ip := middleware.ClientIP(r)
 	if limiter.Blocked(ip) {
 		logger.Warn("dav: basic auth throttled after repeated failures", "ip", ip, "path", r.URL.Path)

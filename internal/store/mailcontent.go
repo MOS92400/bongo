@@ -3,6 +3,7 @@ package store
 import (
 	"errors"
 	"fmt"
+	"unicode/utf8"
 
 	"github.com/bongo-project/bongo/internal/mimesafe"
 	bongov1 "github.com/bongo-project/bongo/proto/bongo/v1"
@@ -31,7 +32,8 @@ var (
 
 // MailContent is what the derived indexes need from one stored message.
 type MailContent struct {
-	// Body is the extracted text, truncated to MaxIndexedBodyBytes.
+	// Body is the extracted text, truncated to MaxIndexedBodyBytes on a
+	// UTF-8 rune boundary.
 	Body string
 	// Preview and HasAttachments are the list-view values (see MailPreview).
 	Preview        string
@@ -66,7 +68,14 @@ func MailIndexContent(bs *BlobStore, meta *bongov1.MailMeta) (MailContent, error
 	}
 	body := env.Text
 	if len(body) > MaxIndexedBodyBytes {
-		body = body[:MaxIndexedBodyBytes]
+		// Back off to the start of the rune the cap falls in, so the cut
+		// never leaves half a character. Bounded by utf8.UTFMax so invalid
+		// input (a run of continuation bytes) cannot walk further back.
+		n := MaxIndexedBodyBytes
+		for i := 0; i < utf8.UTFMax && n > 0 && !utf8.RuneStart(body[n]); i++ {
+			n--
+		}
+		body = body[:n]
 	}
 	preview, hasAttachments := MailPreview(env)
 	return MailContent{Body: body, Preview: preview, HasAttachments: hasAttachments}, nil

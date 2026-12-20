@@ -106,11 +106,35 @@ hours later and after retries, `queue: message retry scheduled`, once per failed
 attempt, and `fetch: run`, once per remote-account run however many messages it
 collects.
 
-The derived-index queue-full warning (`fsm: derived index queue full, waiting
-for the indexer`) is logged at most once a minute. The next line carries
-`suppressed`, the number of occurrences left out since the last one. Every one
-of them still waits for queue space, which slows mail delivery until the
-indexer catches up.
+The derived-index queue-full warning (`fsm: derived index queue full, user
+marked for catch-up`, `warn`, with `depth` and `key`) is logged at most once a
+minute. The next line carries `suppressed`, the number of occurrences left out
+since the last one. A full queue does not make the apply wait for queue space:
+the user is marked, and the indexer re-reads that user's mail from Pebble. The
+catch-up logs `fsm: search index caught up from pebble` (`info`, with `user` and
+`messages`) when it finishes. If it fails it logs `fsm: search index catch-up
+failed; the next start rebuilds the indexes` (`warn`, with `user`, `indexed` and
+`error`).
+
+Pipeline stage failures carry the envelope identity fields:
+
+- `pipeline: temporary stage failure, retrying later` (`warn`), once per failed
+  attempt rather than once per message, with `stage`, `attempts`,
+  `next_attempt_at` (RFC 3339, UTC) and `error`;
+- `pipeline: permanent stage failure, moved to error` (`error`), with `stage`,
+  `attempts`, `reason=permanent` and `error`;
+- `pipeline: temporary stage failure not retried again, moved to error`
+  (`error`), with `stage`, `attempts`, `reason=exhausted` and `error`. The limit
+  is `pipeline.retry.max_attempts` or `pipeline.retry.max_age`, whichever is
+  reached first; the delay between attempts follows `pipeline.retry.initial_backoff`
+  and `pipeline.retry.max_backoff`;
+- `pipeline: re-queue after temporary failure failed, moved to error` (`error`),
+  with `stage`, `error` (the re-queue error) and `cause` (the stage error), when
+  the retry could not be scheduled;
+- `pipeline: write envelope before error failed` and `pipeline: move to error
+  failed` (`error`), when the spool could not record or complete the move.
+
+These lines are logged whatever level is set for the `pipeline` component.
 
 Components: `acme`, `address-verify`, `admin`, `agent`, `antispam`, `antivirus`, `attachment-policy`, `auth`, `backup`, `blob-gc`, `blobsync`, `bounce`, `caldav`, `calendar`, `calendar-grants`, `calendar-share`, `calendar-subscriptions`, `calendars`, `carddav`, `cluster`, `compose`, `control`, `dav`, `dedup`, `deliver`, `disclaimer`, `disk-usage`, `dispatch`, `dkim`, `dmarc`, `dnsbl`, `dry-run`, `export`, `fetch`, `folders`, `forward-verify`, `fsm`, `greylist`, `groups`, `header-backfill`, `i18n`, `imap`, `imaps`, `index`, `journal`, `ldap`, `ldap-directory`, `login`, `logout`, `memberlist`, `mimesafe`, `orphan-gc`, `pebble`, `peer`, `pipeline`, `pop3`, `pop3s`, `preview-backfill`, `quarantine`, `queue`, `raft`, `relay`, `reminders`, `rules`, `rules-migration`, `scan`, `session`, `settings`, `sharedsub-cleanup`, `shutdown`, `smtp`, `spamassassin`, `spool`, `startup`, `storage-layout`, `tasks`, `tasks-migration`, `tls`, `update-check`, `usage-recompute`, `vacation`, `web`.
 

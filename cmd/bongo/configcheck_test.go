@@ -284,3 +284,44 @@ func TestServeWarnsPerDeprecatedKey(t *testing.T) {
 		t.Fatalf("serve warned for %v, want %v", warned, want)
 	}
 }
+
+// A bad pipeline block is refused by serve, so check must refuse it with the
+// same error and never say "config valid".
+func TestConfigCheckRefusesBadPipeline(t *testing.T) {
+	clearConfigEnv(t)
+	path := writeCheckConfig(t, exampleWith(t, "workers              = 5", "workers              = 0"))
+	v := viper.New()
+	v.Set("config", path)
+	_, _, _, _, serveErr := loadServeConfigKeys(v)
+	if serveErr == nil || !strings.Contains(serveErr.Error(), "pipeline.workers") {
+		t.Fatalf("serve should refuse pipeline.workers = 0, got %v", serveErr)
+	}
+
+	var out bytes.Buffer
+	v2 := viper.New()
+	v2.Set("config", path)
+	err := runConfigCheck(&out, v2)
+	if err == nil || err.Error() != serveErr.Error() {
+		t.Fatalf("check error = %v, want %v", err, serveErr)
+	}
+	if !strings.Contains(out.String(), "config file: "+path) {
+		t.Errorf("output does not name the file:\n%s", out.String())
+	}
+	if strings.Contains(out.String(), "config valid") {
+		t.Errorf("check said valid:\n%s", out.String())
+	}
+
+	t.Cleanup(func() {
+		rootCmd.SetArgs(nil)
+		rootCmd.SetOut(nil)
+		rootCmd.SetErr(nil)
+		configCheckFile = ""
+	})
+	var cout bytes.Buffer
+	rootCmd.SetOut(&cout)
+	rootCmd.SetErr(&cout)
+	rootCmd.SetArgs([]string{"config", "check", "--config", path})
+	if err := rootCmd.Execute(); err == nil {
+		t.Error("config check command returned nil, want a non-nil error (exit 1)")
+	}
+}

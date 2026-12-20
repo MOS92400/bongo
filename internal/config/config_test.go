@@ -2,6 +2,7 @@ package config
 
 import (
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -1891,5 +1892,115 @@ func TestAgentRegistrationDefaults(t *testing.T) {
 	c.AgentServer = &AgentConfig{Enabled: true, Port: 9400}
 	if !c.AgentRegistrationEnabled() || c.AgentRegistrationPort() != 9400 {
 		t.Errorf("enabled = %v port = %d", c.AgentRegistrationEnabled(), c.AgentRegistrationPort())
+	}
+}
+
+// Config.Validate must run the pipeline checks, so a bad pipeline is refused
+// by serve and by `bongo config check`, not only by PipelineConfig.Validate.
+func TestConfigValidateRunsPipelineChecks(t *testing.T) {
+	tests := []struct {
+		name    string
+		mutate  func(*Config)
+		wantErr string
+	}{
+		{"workers zero", func(c *Config) { c.Pipeline.Workers = 0 }, "pipeline.workers"},
+		{"workers negative", func(c *Config) { c.Pipeline.Workers = -1 }, "pipeline.workers"},
+		{"max_incoming negative", func(c *Config) { c.Pipeline.MaxIncoming = -1 }, "pipeline.max_incoming"},
+		{"unknown stage", func(c *Config) {
+			c.Pipeline.Stages = []StageConfig{{Name: "antispan", Enabled: true}}
+		}, `pipeline.stage "antispan"`},
+		{"attachment_policy backend", func(c *Config) {
+			c.Pipeline.Stages = []StageConfig{{Name: "attachment_policy", Enabled: true, Backend: "builtin"}}
+		}, `pipeline.stage "attachment_policy".backend`},
+		{"unknown backend", func(c *Config) {
+			c.Pipeline.Stages = []StageConfig{{Name: "antispam", Enabled: true, Backend: "foo"}}
+		}, `pipeline.stage "antispam".backend`},
+		{"max_incoming zero is no limit", func(c *Config) { c.Pipeline.MaxIncoming = 0 }, ""},
+		{"antivirus clamav", func(c *Config) {
+			c.Pipeline.Stages = []StageConfig{{Name: "antivirus", Enabled: true, Backend: "clamav"}}
+		}, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := Defaults()
+			tt.mutate(cfg)
+			err := cfg.Validate()
+			if tt.wantErr == "" {
+				if err != nil {
+					t.Fatalf("Validate() = %v, want nil", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("Validate() = %v, want error containing %q", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestDefaultsValidate(t *testing.T) {
+	if err := Defaults().Validate(); err != nil {
+		t.Fatalf("Defaults().Validate() = %v", err)
+	}
+}
+
+func TestPipelineFileValidation(t *testing.T) {
+	example, err := os.ReadFile("../../deploy/bongo.example.hcl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(example), "pipeline {\n") {
+		t.Fatal("example config has no pipeline block")
+	}
+	bad := strings.Replace(string(example), "workers              = 5", "workers              = 0", 1)
+	if bad == string(example) {
+		t.Fatal("example config workers line not found")
+	}
+	// A misspelt label used to drop the stage without a word: no spam
+	// filtering at all.
+	misspelt := strings.Replace(string(example), "\n  stage \"antispam\" {", "\n  stage \"antispan\" {", 1)
+	if misspelt == string(example) {
+		t.Fatal("example config antispam stage block not found")
+	}
+	loadtest, err := os.ReadFile("../../deploy/loadtest.example.hcl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name    string
+		body    string
+		wantErr string
+		workers int
+	}{
+		{"workers zero", bad, "pipeline.workers", 0},
+		{"misspelt stage label", misspelt, `pipeline.stage "antispan"`, 0},
+		{"example", string(example), "", 5},
+		{"empty pipeline block keeps defaults", string(loadtest), "", 5},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			p := filepath.Join(t.TempDir(), "bongo.hcl")
+			if err := os.WriteFile(p, []byte(tt.body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			v := viper.New()
+			v.Set("config", p)
+			cfg, err := Load(v)
+			if err == nil {
+				err = cfg.Validate()
+			}
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("got %v, want error containing %q", err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if cfg.Pipeline.Workers != tt.workers {
+				t.Errorf("workers = %d, want %d", cfg.Pipeline.Workers, tt.workers)
+			}
+		})
 	}
 }

@@ -1596,7 +1596,7 @@ func (c *Config) Validate() error {
 		}
 	}
 
-	if err := c.Pipeline.Retry.validate(); err != nil {
+	if err := c.Pipeline.Validate(); err != nil {
 		return err
 	}
 
@@ -1913,23 +1913,23 @@ func (c *PipelineConfig) MessageTimeoutDuration() time.Duration {
 // Validate checks PipelineConfig for invalid values.
 func (c *PipelineConfig) Validate() error {
 	if c.Workers < 1 {
-		return fmt.Errorf("pipeline.workers must be >= 1, got %d", c.Workers)
+		return fmt.Errorf("pipeline.workers: must be >= 1, got %d", c.Workers)
 	}
 	if c.MaxIncoming < 0 {
-		return fmt.Errorf("pipeline.max_incoming must be >= 0, got %d", c.MaxIncoming)
+		return fmt.Errorf("pipeline.max_incoming: must be >= 0, got %d", c.MaxIncoming)
 	}
 	if err := c.Retry.validate(); err != nil {
 		return err
 	}
 	for _, stage := range c.Stages {
 		if !knownStageNames[stage.Name] {
-			return fmt.Errorf("pipeline: unknown stage %q (valid: antispam, antivirus, attachment_policy, rules)", stage.Name)
+			return fmt.Errorf("pipeline.stage %q: unknown stage (valid: antispam, antivirus, attachment_policy, rules)", stage.Name)
 		}
 		if stage.Name == "attachment_policy" && stage.Backend != "" {
-			return fmt.Errorf("pipeline: stage %q takes no backend, got %q", stage.Name, stage.Backend)
+			return fmt.Errorf("pipeline.stage %q.backend: this stage takes no backend, got %q", stage.Name, stage.Backend)
 		}
 		if stage.Backend != "" && !knownBackends[stage.Backend] {
-			return fmt.Errorf("pipeline: stage %q has unknown backend %q", stage.Name, stage.Backend)
+			return fmt.Errorf("pipeline.stage %q.backend: unknown backend %q (valid: builtin, rspamd, spamassassin, clamav)", stage.Name, stage.Backend)
 		}
 	}
 	return nil
