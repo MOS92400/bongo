@@ -660,9 +660,9 @@ release's `SHA256SUMS`. Done.
       memory) are on bongo-project.org.
 - [ ] Results include the before and after of Phases S and P.
 - [ ] Results include storage growth per account (Pebble, SQLite, Bleve and
-      blobs) at the largest size, and someone has decided whether the data
-      directory and key space can carry the 1.x promise as written (see 8.2,
-      storage at scale). Decided before 60.4 publishes the compatibility doc.
+      blobs) at the largest size. Anything that does not scale is planned as a
+      layout change with an automatic upgrade (decision 15; 8.2, storage at
+      scale).
 
 #### US-Q2: An external security review of the single-node server
 **Size:** L (mostly waiting). Decision 10: a community review, asked for
@@ -842,6 +842,12 @@ Not planned:
 14. (operator, 2026-12-03) Pack files for small blobs are left to 2.0, with
     object storage: block rounding is 2.8% of the blob store and the
     two-level layout holds at scale.
+15. (operator, 2026-12-20) The 1.x compatibility promise covers upgrades, not
+    the storage layout: a 1.x release upgrades the data directory an earlier
+    1.x left behind, automatically. The layout inside it, the Pebble key space
+    and the protobufs are internal and may change in a minor release if a
+    layout does not scale, as long as the upgrade converts the data.
+    `docs/compatibility.md` says so. Downgrade stays unsupported.
 
 ### 8.2 Candidates for later
 
@@ -1103,11 +1109,10 @@ Not planned:
 - (operator, 2026-12-20; release scope 1.0, checked in 60.7) Storage at scale:
   the 1.0 load test also reports storage growth per account (Pebble, SQLite,
   Bleve and blobs) at its largest size. Expected to be fine, as earlier load
-  tests were. If it shows a problem in Pebble or the blob store, decide before
-  the compatibility doc is published (60.4) whether to change the layout (for
-  example along the lines of the original Bongo store) or loosen the
-  data-directory promise to "every 1.x upgrade migrates it automatically".
-  SQLite and Bleve formats can change within 1.x.
+  tests were. Since decision 15 the layout can change within 1.x with an
+  automatic upgrade, so a problem in Pebble or the blob store becomes a layout
+  change (for example along the lines of the original Bongo store), and need
+  not land before 1.0.
 
 ### 8.3 US-R3 dispositions (2026-12-17)
 

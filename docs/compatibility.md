@@ -29,25 +29,29 @@ incomplete edge and agent roles and are outside this promise.
 
 ### Data directory
 
-The layout under the data directory is stable, as described in
-[`storage.md`](storage.md):
+A 1.x release starts on the data directory (`storage.data_dir`) that an earlier
+1.x release left behind and upgrades it in place, with no manual step. This
+covers the Pebble database, the blob store and the derived indexes.
 
-- the Pebble database, which is the source of truth for metadata;
-- the blob store, content-addressed as `{2 hex}/{2 hex}/{sha256}` (a blob at the
-  older one-level path is still read and moved by a background pass);
-- the `metadata` (SQLite) and `search` (Bleve) directories.
+How the data is laid out inside the directory is not part of the promise and
+can change in a minor release, for example if a layout turns out not to scale.
+A release that changes it moves the existing data itself, at the first start or
+in a background pass, as v0.19 did when it moved blobs to the two-level
+`{2 hex}/{2 hex}/{sha256}` paths and per-user index files into buckets. The
+release notes say when a release moves data and how long the move is expected
+to take. [`storage.md`](storage.md) describes the current layout.
 
 SQLite and Bleve are derived indexes and are rebuilt from Pebble and the blobs
-when needed, automatically. Their location is stable. Their internal file
-formats are not part of the promise.
+when needed, automatically. Their file formats are not part of the promise.
 
 ### Pebble key space and protobufs
 
 The key space ([`design/keyspace.md`](design/keyspace.md)) and the messages in
-`proto/bongo/v1/` change only by addition: new keys, new fields, new synthetic
-Raft commands. Existing keys keep their meaning and existing field numbers are
-never reused. Every addition states in its design note what an older binary does
-with it.
+`proto/bongo/v1/` are internal and can change in a minor release, under the same
+rule as the data directory: the upgrade converts existing data automatically.
+Every change states in its design note how the upgrade converts the data and
+what an older binary does with the new form. Do not read or write Pebble
+directly; use the CLI, the web interface and the mail and calendar protocols.
 
 ### HTTP routes users bookmark
 
@@ -100,7 +104,9 @@ These can change in any release:
   importable Go API;
 - the markup, CSS and JavaScript of the web UI, including element ids and HTMX
   fragment routes; do not script the UI by scraping it;
-- the names and labels of metrics, unless listed as stable below.
+- the names and labels of metrics, unless listed as stable below;
+- the layout inside the data directory, the Pebble key space and the protobuf
+  messages, provided the upgrade converts existing data (see Data directory).
 
 ### Metrics
 
