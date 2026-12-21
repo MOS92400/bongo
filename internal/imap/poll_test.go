@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/emersion/go-imap/v2"
+
 	"github.com/bongo-project/bongo/internal/store"
 	bongov1 "github.com/bongo-project/bongo/proto/bongo/v1"
 )
@@ -335,4 +337,8 @@ func TestPollWithoutExpungePermissionStillReportsArrivals(t *testing.T) {
 	if len(w.expunged) != 0 {
 		t.Errorf("EXPUNGE responses = %v, want none", w.expunged)
 	}
+}
+
+func (w *recordingUpdateWriter) WriteMessageFlags(uint32, imap.UID, []imap.Flag) error {
+	return nil
 }

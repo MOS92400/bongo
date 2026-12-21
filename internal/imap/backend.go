@@ -1062,7 +1062,7 @@ func (s *session) Append(mailbox string, r imap.LiteralReader, options *imap.App
 	}, nil
 }
 
-// updateWriter is the part of *imapserver.UpdateWriter that pollUpdates needs.
+// updateWriter is the part of *imapserver.UpdateWriter that pollUpdates and idle need.
 // Declared at the consumer both because that is the house style and because
 // imapserver.UpdateWriter has only unexported fields, so a test cannot build
 // one; an interface is the only way to observe what Poll emits without
@@ -1070,6 +1070,7 @@ func (s *session) Append(mailbox string, r imap.LiteralReader, options *imap.App
 type updateWriter interface {
 	WriteNumMessages(n uint32) error
 	WriteExpunge(seqNum uint32) error
+	WriteMessageFlags(seqNum uint32, uid imap.UID, flags []imap.Flag) error
 }
 
 // Poll reports mailbox changes the client has not been told about yet.
@@ -1174,6 +1175,12 @@ func (s *session) pollUpdates(w updateWriter, allowExpunge bool) error {
 
 // Idle waits for updates and notifies the client.
 func (s *session) Idle(w *imapserver.UpdateWriter, stop <-chan struct{}) error {
+	return s.idle(w, stop)
+}
+
+// idle is Idle over the updateWriter interface, so a test can supply a
+// recording writer: imapserver.UpdateWriter cannot be built outside the server.
+func (s *session) idle(w updateWriter, stop <-chan struct{}) error {
 	if err := s.checkAccount(); err != nil {
 		return err
 	}
@@ -1204,6 +1211,15 @@ func (s *session) Idle(w *imapserver.UpdateWriter, stop <-chan struct{}) error {
 	ch := s.notifier.Subscribe(owner, name)
 	defer s.notifier.Unsubscribe(ch)
 
+	// Mail that arrived after the last command's Poll and before the
+	// subscription above was never pushed to anyone: the notifier keeps nothing
+	// for later subscribers. One diff now, after subscribing, means anything
+	// landing from here on arrives either in this diff or on the channel. An
+	// error ends IDLE, as a failing write does; the client reconnects.
+	if err := s.pollUpdates(w, true); err != nil {
+		return err
+	}
+
 	for {
 		select {
 		case <-stop:
@@ -1221,6 +1237,18 @@ func (s *session) Idle(w *imapserver.UpdateWriter, stop <-chan struct{}) error {
 			}
 			switch notif.Type {
 			case NotifNewMail:
+				// A count at or below what the client has been shown is a
+				// duplicate of the catch-up above or of an earlier
+				// notification, a stale count from a racing delivery, or 0
+				// from a store scan that failed. Never send it; diff against
+				// the store instead, which reports nothing for a duplicate
+				// and the real arrivals otherwise.
+				if notif.ExistsCount <= uint32(len(s.reportedUIDs)) {
+					if err := s.pollUpdates(w, true); err != nil {
+						return err
+					}
+					continue
+				}
 				// The EXISTS below tells the client about these, so the next
 				// Poll must not announce them a second time.
 				s.refreshForArrival(notif.ExistsCount)

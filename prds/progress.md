@@ -2302,3 +2302,9 @@ Asked about the tag, the operator reversed decision 21: both findings fixed firs
 ## 2026-12-20 — 60.6 US-Q2: draft the public call for a security review (mail edge, web authentication, sharing, admin pages) and say in SECURITY.md where findings go — DONE
 
 - 2026-12-20. Call for a security review opened as bongo-project/bongo#345 and posted by the operator on Mastodon, Bluesky, Nectvia and LinkedIn, with the translation review call (#338 to #340). US-Q2 stays open until an outside review is done
+
+## 2026-12-21 — 62.1 TestSharedIdleSeesNewMail (internal/imap) passes reliably under CI load: find what it waits on and replace any fixed wait with a bounded poll on the condition — DONE
+
+- IDLE subscribed after the + idling continuation, so mail delivered in between was not pushed: now subscribes then diffs once; a NewMail at or below the shown count diffs instead of writing EXISTS (duplicate, stale or 0 from a failed scan). TestSharedIdleSeesNewMail uses waitFor (15 s). Advisor MINOR; review gaps closed in the orchestrator with TestIdleNewMailAtOrBelowShownCount (both mutants killed). divergedIdler coverage loss recorded in PRD 8.2
+- PATTERN: [concurrency] A notifier with no replay needs subscribe-then-diff on entry, or events between the last poll and the subscription are lost
+- PATTERN: [testing] Treat a flaky test as a possible production race first: two of four Phase 62 flakes were code bugs

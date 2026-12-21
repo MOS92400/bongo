@@ -1111,6 +1111,27 @@ Not planned:
   On 2026-12-20 also `TestDKIMVerification` (test/integration): it sends one
   message, sleeps a fixed 2 s and then looks for it, and delivery took longer
   on a busy runner. The four still failing are planned as Phase 62.
+  Phase 62 (2026-12-21) found two of them were production bugs, not test
+  timing. IMAP IDLE subscribed to the notifier after the `+ idling`
+  continuation, so mail delivered in between was not pushed until the client
+  left IDLE; IDLE now subscribes and then diffs once. Fetch mapped the
+  closed-connection error that follows a refused BODYSTRUCTURE to transient
+  (about 1 in 72 Linux runs); the reader's recorded refusal now wins.
+- (Phase 62 follow-ups, 2026-12-21; release scope 1.0, test-only)
+  `divergedIdler` in `internal/imap/notify_e2e_test.go` can no longer set up a
+  client view that differs from the store, because IDLE now catches up on
+  entry; `TestIdlingClientLearnsOfExpungeInItsOwnNumbering` and
+  `TestIdlingClientLearnsOfFlagChange` therefore no longer tell per-session
+  numbering from store numbering (the `Notification` type, which has no
+  sequence number, still prevents that regression). Find another way to build
+  the divergence. `runAgentWithKeys` (admin settings wiring) and
+  `runAgentUntilReady` (peer run) keep 20 s and 15 s bounds that were not
+  raised for CI as the shutdown tests were. Fixed 2 s or 1 s sleeps that wait
+  for delivery remain in test/integration: antispam_test.go (three, the same
+  send-then-find pattern as the fixed DKIM test; a small local poll helper
+  would serve all four), filters_test.go (three), vacation_test.go,
+  imap_test.go and pop3_test.go; antispam_test.go:73, filters_test.go:381 and
+  outbound_test.go:262 are not yet classified.
 - (operator, 2026-12-20; release scope 1.0, checked in 60.7) Storage at scale:
   the 1.0 load test also reports storage growth per account (Pebble, SQLite,
   Bleve and blobs) at its largest size. Expected to be fine, as earlier load
