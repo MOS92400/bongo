@@ -686,6 +686,9 @@ someone outside the project is done.
       the beta label went in v0.19.2 (#313).
 - [ ] de, es and fr have had a native-speaker pass on strings added since
       their last review.
+      Status 2026-12-21: de reviewed by @cduch in #349 (96 strings
+      corrected: umlauts, grammar, consistent terms), merged; #338 closed.
+      es (#339) and fr (#340) still open.
 
 #### US-Q4: 1.0 is verified
 **Size:** S.
