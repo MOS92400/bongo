@@ -243,3 +243,79 @@ func hostileServerRaw(t *testing.T, cfg *tls.Config, script func(w io.Writer)) s
 	}()
 	return ln.Addr().String()
 }
+
+// When the library has already failed to decode an answer, a later error from
+// the same dead connection (net.ErrClosed or an unexpected EOF, which the
+// library hands to a command when its writer loses the race with the reader)
+// is the same refusal and must stay a protocol error, not a transient one.
+// Linux CI saw this about once in seventy runs of the bomb test. The race is
+// not needed here: the decode failure comes first and the closed-connection
+// error is fed to mapErr afterwards.
+func TestIMAPMapErrKeepsDecodeRefusalAfterClose(t *testing.T) {
+	bomb := "* 1 FETCH (UID 1 BODYSTRUCTURE " + strings.Repeat("(", 4096)
+	tests := []struct {
+		name   string
+		decode bool
+		err    error
+		want   error
+	}{
+		{"closed after refusal", true, fmt.Errorf("fetch: %w", net.ErrClosed), fetchx.ErrProtocol},
+		{"unexpected EOF after refusal", true, io.ErrUnexpectedEOF, fetchx.ErrProtocol},
+		{"closed without refusal", false, net.ErrClosed, fetchx.ErrTransient},
+		{"EOF without refusal", false, io.EOF, fetchx.ErrTransient},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			reply := func(string) string { return "* 1 FETCH (UID 1)\r\n" }
+			if tc.decode {
+				reply = func(string) string { return bomb }
+			}
+			s := hostileSession(t, 1, "", reply, Limits{})
+			if tc.decode {
+				if _, err := s.UIDs(); err == nil {
+					t.Fatal("UIDs accepted the bomb")
+				}
+			} else {
+				_ = s.bc.Close()
+			}
+			select {
+			case <-s.c.Closed():
+			case <-time.After(10 * time.Second):
+				if tc.decode {
+					t.Fatal("the library did not close after the refusal")
+				}
+			}
+			err := s.mapErr(tc.err)
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("mapErr = %v, want %v", err, tc.want)
+			}
+			if c := Code(err); c != CodeProtocolError {
+				t.Errorf("code = %q, want protocol_error", c)
+			}
+			if tc.want == fetchx.ErrProtocol && errors.Is(err, fetchx.ErrTransient) {
+				t.Errorf("a protocol refusal must not also be transient")
+			}
+		})
+	}
+}
+
+// A reader that stopped on a timeout has not refused anything: the
+// closed-connection error that follows stays transient.
+func TestIMAPMapErrAfterReaderTimeoutIsTransient(t *testing.T) {
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	reply := func(string) string { <-release; return "" }
+	s := hostileSession(t, 1, "", reply, Limits{Idle: 200 * time.Millisecond})
+	if _, err := s.UIDs(); err == nil {
+		t.Fatal("UIDs returned no error from a silent server")
+	}
+	select {
+	case <-s.c.Closed():
+	case <-time.After(10 * time.Second):
+		t.Fatal("the library did not close after the timeout")
+	}
+	err := s.mapErr(fmt.Errorf("fetch: %w", net.ErrClosed))
+	if !errors.Is(err, fetchx.ErrTransient) || errors.Is(err, fetchx.ErrProtocol) {
+		t.Fatalf("mapErr = %v, want transient only", err)
+	}
+}
