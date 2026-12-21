@@ -1135,6 +1135,15 @@ Not planned:
   would serve all four), filters_test.go (three), vacation_test.go,
   imap_test.go and pop3_test.go; antispam_test.go:73, filters_test.go:381 and
   outbound_test.go:262 are not yet classified.
+- (CI, 2026-12-21; release scope 1.0, test-only) Port flake in the agent
+  tests: `TestShutdownStopsRealWorkersWithoutCtxCancel` failed once on #353
+  with "web listen: listen tcp 127.0.0.1:…: bind: address already in use" and
+  passed on rerun. `testutil.FreePorts` listens on port 0, closes the
+  listeners and returns the numbers, and the agent binds them later, so a test
+  in another package running in parallel can take a port in between. Every
+  test that calls `isolatePorts` shares this. Options: retry `NewAgent` and
+  `Run` once on a bind error with fresh ports, or let the agent take
+  listeners on port 0 and report the bound addresses.
 - (operator, 2026-12-20; release scope 1.0, checked in 60.7) Storage at scale:
   the 1.0 load test also reports storage growth per account (Pebble, SQLite,
   Bleve and blobs) at its largest size. Expected to be fine, as earlier load
