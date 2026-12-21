@@ -3,6 +3,7 @@ package imap
 import (
 	"bytes"
 	"regexp"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -25,7 +26,7 @@ import (
 func waitFor(t *testing.T, what string, cond func() bool) {
 	t.Helper()
 
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(15 * time.Second)
 	for time.Now().Before(deadline) {
 		if cond() {
 			return
@@ -151,21 +152,23 @@ func divergedIdler(t *testing.T) (*mailboxUpdates, *imapclient.IdleCommand, *ima
 		t.Fatalf("actor SELECT INBOX: %v", err)
 	}
 
-	// The observer is not idling and issues no command, so it is told nothing
-	// about this removal and keeps believing the mailbox holds uids 1, 2, 3.
-	// The mailbox really holds uids 2 and 3.
-	deleteAndExpungeByUID(t, actor, 1)
-
-	if got := observerUpdates.expunges(); len(got) != 0 {
-		t.Fatalf("observer saw EXPUNGE %v before idling; the views have not "+
-			"diverged and the test cannot distinguish the numberings", got)
-	}
-
 	idle, err := observer.Idle()
 	if err != nil {
 		t.Fatalf("observer IDLE: %v", err)
 	}
 	t.Cleanup(func() { _ = idle.Close() })
+
+	// IDLE subscribes and then catches up (session.Idle), so a removal made
+	// before it is reported at entry: an observer can no longer be left
+	// believing in a message the mailbox lost before IDLE began. The
+	// divergence these tests need is therefore made while idling, from the
+	// observer's own view: it learns of the removal of uid 1 through the
+	// notification, and the view and the mailbox then both hold uids 2 and 3.
+	deleteAndExpungeByUID(t, actor, 1)
+	waitFor(t, "the observer to be sent the first EXPUNGE", func() bool {
+		return slices.Equal(observerUpdates.expunges(), []uint32{1})
+	})
+	observerUpdates.reset()
 
 	return observerUpdates, idle, actor
 }
@@ -196,7 +199,7 @@ func TestIdlingClientLearnsOfExpungeInItsOwnNumbering(t *testing.T) {
 		t.Fatalf("ending IDLE: %v", err)
 	}
 
-	assertSeqNums(t, got, []uint32{3}, "EXPUNGE delivered during IDLE")
+	assertSeqNums(t, got, []uint32{2}, "EXPUNGE delivered during IDLE")
 }
 
 // storeSeen issues a STORE of \Seen with op against uid on c.
@@ -288,10 +291,9 @@ func TestIdlingClientLearnsOfFlagChange(t *testing.T) {
 					len(got), tt.wantUpdates, got)
 			}
 			last := got[len(got)-1]
-			if last.seqNum != 3 {
-				t.Errorf("flag update addressed sequence number %d, want 3: the observer "+
-					"believes the mailbox is [1 2 3] and uid 3 is its third message, "+
-					"while the mailbox itself now holds only two", last.seqNum)
+			if last.seqNum != 2 {
+				t.Errorf("flag update addressed sequence number %d, want 2: the observer "+
+					"has been told uid 1 is gone, so uid 3 is its second message", last.seqNum)
 			}
 			if last.uid != 3 {
 				t.Errorf("flag update carried UID %d, want 3", last.uid)

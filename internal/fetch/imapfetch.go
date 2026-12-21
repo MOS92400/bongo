@@ -145,10 +145,40 @@ func (s *IMAPSession) mapErr(err error) error {
 		}
 		return fmt.Errorf("%w", fetchx.ErrProtocol)
 	}
-	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, net.ErrClosed) {
+	if closedConn(err) {
+		// The library completes a command with the closed-connection error
+		// when its writer loses the race with its reader, even though the
+		// reader had already refused the answer. The refusal is the cause.
+		if s.decodeRefused() {
+			return fmt.Errorf("%w", fetchx.ErrProtocol)
+		}
 		return fmt.Errorf("%w", fetchx.ErrTransient)
 	}
 	return fmt.Errorf("%w", fetchx.ErrProtocol)
+}
+
+// closedConn reports whether err only says the connection is gone.
+func closedConn(err error) bool {
+	return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, net.ErrClosed)
+}
+
+// decodeRefused reports whether the library's reader stopped on an answer it
+// could not decode, as opposed to the connection simply ending. Only the kind
+// of error is used, never its text. It is called on a connection that is
+// already dead, so Close returns as soon as the reader has finished. Callers
+// must not reach it while the reader can still be blocked handing a response
+// to a consumer: today every closed-connection error arrives after the command
+// has drained or the budget conn has been closed.
+func (s *IMAPSession) decodeRefused() bool {
+	if s.c == nil {
+		return false
+	}
+	de := s.c.Close()
+	if de == nil || closedConn(de) {
+		return false
+	}
+	var ne net.Error // timeouts too: os.ErrDeadlineExceeded is a net.Error
+	return !errors.As(de, &ne)
 }
 
 // login signs in. A NO with AUTHENTICATIONFAILED, or with no code, is ErrAuth
@@ -358,7 +388,7 @@ func (s *IMAPSession) FetchBody(uid uint32, max int64, fn func(io.Reader) error)
 }
 
 func isNetErr(err error) bool {
-	var ne net.Error
+	var ne net.Error // timeouts too: os.ErrDeadlineExceeded is a net.Error
 	return errors.As(err, &ne) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, net.ErrClosed)
 }
 

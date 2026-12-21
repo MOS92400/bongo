@@ -2302,3 +2302,23 @@ Asked about the tag, the operator reversed decision 21: both findings fixed firs
 ## 2026-12-20 — 60.6 US-Q2: draft the public call for a security review (mail edge, web authentication, sharing, admin pages) and say in SECURITY.md where findings go — DONE
 
 - 2026-12-20. Call for a security review opened as bongo-project/bongo#345 and posted by the operator on Mastodon, Bluesky, Nectvia and LinkedIn, with the translation review call (#338 to #340). US-Q2 stays open until an outside review is done
+
+## 2026-12-21 — 62.1 TestSharedIdleSeesNewMail (internal/imap) passes reliably under CI load: find what it waits on and replace any fixed wait with a bounded poll on the condition — DONE
+
+- IDLE subscribed after the + idling continuation, so mail delivered in between was not pushed: now subscribes then diffs once; a NewMail at or below the shown count diffs instead of writing EXISTS (duplicate, stale or 0 from a failed scan). TestSharedIdleSeesNewMail uses waitFor (15 s). Advisor MINOR; review gaps closed in the orchestrator with TestIdleNewMailAtOrBelowShownCount (both mutants killed). divergedIdler coverage loss recorded in PRD 8.2
+- PATTERN: [concurrency] A notifier with no replay needs subscribe-then-diff on entry, or events between the last poll and the subscription are lost
+- PATTERN: [testing] Treat a flaky test as a possible production race first: two of four Phase 62 flakes were code bugs
+
+## 2026-12-21 — 62.2 TestIMAPBodystructureBombSurvives/tls-listing (internal/fetch) gets the same verdict every run: the forked child reported protocol=false code=protocol_error, so the classification and the wrapping of the error disagree under load — DONE
+
+- Real bug: the library completes a command with net.ErrClosed when its writer loses the race with its reader, and mapErr turned that into ErrTransient after a refused BODYSTRUCTURE (1 in 72 Linux runs). mapErr now takes the reader recorded error: a decode refusal is ErrProtocol, timeouts and net errors stay transient. Advisor MINOR; orchestrator added the reader-timeout case, dropped the redundant deadline check (os.ErrDeadlineExceeded is a net.Error) and documented the Close precondition
+- PATTERN: [errors] When a library ends a command with a closed-connection error after its reader failed, use the reader recorded error as the cause
+
+## 2026-12-21 — 62.3 TestShutdownIsIdempotent (internal/agent) has no race on its not-ready path: stop Run (cancel its context and wait for it to return) before calling Shutdown, and give readiness a bound that suits CI — DONE
+
+- Tests only: TestShutdownIsIdempotent, TestShutdownStopsRealWorkersWithoutCtxCancel, pprofHarness, runAgentWithKeys and runAgentUntilReady cancel Run and wait for it before Shutdown or Fatal on the not-ready path; readiness 30 s for the shutdown and pprof tests. Full internal/agent -race green. Advisor MINOR; comment fixed; helper bounds recorded in PRD 8.2
+- PATTERN: [testing] On a not-ready path cancel Run and waitRunStopped before Shutdown; never read done again after waitAgentReady consumed it
+
+## 2026-12-21 — 62.4 TestDKIMVerification (test/integration) polls for the delivered message with a bounded deadline in place of a fixed 2 s sleep, using the helper other integration tests use if one exists — DONE
+
+- TestDKIMVerification polls INBOX and Junk for 20 s in place of a fixed 2 s sleep; verdict assertions unchanged; -count=10 green. Advisor MINOR; the other fixed delivery sleeps in test/integration are listed in PRD 8.2

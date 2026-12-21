@@ -276,10 +276,13 @@ func TestShutdownStopsRealWorkersWithoutCtxCancel(t *testing.T) {
 	}
 	a.shutdownGrace = 5 * time.Second
 
-	// ctx is deliberately never cancelled: stopping the HTTP server makes Run
-	// return through its own Shutdown, like the integration helpers do.
+	// The happy path never cancels ctx: stopping the HTTP server makes Run
+	// return through its own Shutdown, like the integration helpers do. Only
+	// the failure cleanup below cancels it, so Run cannot still be starting
+	// when Shutdown runs.
+	runCtx, cancelRun := context.WithCancel(context.Background())
 	runDone := make(chan error, 1)
-	go func() { runDone <- a.Run(context.Background()) }()
+	go func() { runDone <- a.Run(runCtx) }()
 	// The dev agent binds fixed ports; if the test fails before Run returns,
 	// stop it so later dev-agent tests do not hit "address already in use".
 	runDrained := false
@@ -287,17 +290,19 @@ func TestShutdownStopsRealWorkersWithoutCtxCancel(t *testing.T) {
 		if runDrained {
 			return
 		}
-		_ = a.Shutdown()
-		select {
-		case <-runDone:
-		case <-time.After(15 * time.Second):
+		cancelRun()
+		if _, ok := waitRunStopped(runDone, runStopTimeout); !ok {
 			t.Error("Run did not return during cleanup")
 		}
+		_ = a.Shutdown()
 	})
-	for i := 0; i < 200 && !a.Ready(); i++ {
-		time.Sleep(50 * time.Millisecond)
-	}
-	if !a.Ready() {
+	if runErr, ready := waitAgentReady(a, runDone, 30*time.Second); !ready {
+		if runErr != nil {
+			// Run already returned and its result is consumed.
+			runDrained = true
+			_ = a.Shutdown()
+			t.Fatalf("Run exited before ready: %v", runErr)
+		}
 		t.Fatal("agent not ready")
 	}
 	if a.orphanGCCancel == nil || a.usageCancel == nil || a.subscriptionsCancel == nil {
@@ -342,17 +347,32 @@ func TestShutdownIsIdempotent(t *testing.T) {
 	}
 	a.shutdownGrace = 5 * time.Second
 
+	// ctx is cancelled only on a failure path, never before the two Shutdown
+	// calls: the test shows an external Shutdown makes Run return.
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
 	runDone := make(chan error, 1)
-	go func() { runDone <- a.Run(context.Background()) }()
-	for i := 0; i < 200 && !a.Ready(); i++ {
-		time.Sleep(50 * time.Millisecond)
-	}
-	if !a.Ready() {
+	go func() { runDone <- a.Run(ctx) }()
+	// stopRun ends a Run that may still be going before Shutdown touches the
+	// fields Run assigns; Run's early returns skip its own teardown.
+	stopRun := func() {
+		cancel()
+		if _, ok := waitRunStopped(runDone, runStopTimeout); !ok {
+			t.Error("Run did not return after cancel")
+		}
 		_ = a.Shutdown()
+	}
+	if runErr, ready := waitAgentReady(a, runDone, 30*time.Second); !ready {
+		if runErr != nil {
+			// Run already returned and its result is consumed.
+			_ = a.Shutdown()
+			t.Fatalf("Run exited before ready: %v", runErr)
+		}
+		stopRun()
 		t.Fatal("agent not ready")
 	}
 	if a.POP3 == nil {
-		_ = a.Shutdown()
+		stopRun()
 		t.Fatal("POP3 server not running; the test would not exercise the double close")
 	}
 

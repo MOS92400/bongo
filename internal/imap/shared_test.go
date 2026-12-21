@@ -939,13 +939,7 @@ func TestSharedIdleSeesNewMail(t *testing.T) {
 	if _, err := e.ms.DeliverMessage(shOwner, "Work", &bongov1.MailMeta{Guid: "g9", Subject: "new", ReceivedAt: time.Now().Unix()}, 0); err != nil {
 		t.Fatal(err)
 	}
-	deadline := time.Now().Add(5 * time.Second)
-	for !slices.Contains(updates.exists(), uint32(3)) {
-		if time.Now().After(deadline) {
-			t.Fatalf("no EXISTS 3, got %v", updates.exists())
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	waitFor(t, "EXISTS 3 on the shared folder", func() bool { return slices.Contains(updates.exists(), uint32(3)) })
 }
 
 // ---- LIST and LSUB ---------------------------------------------------------

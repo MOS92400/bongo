@@ -3,7 +3,9 @@ package imap
 import (
 	"fmt"
 	"slices"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/emersion/go-imap/v2"
 
@@ -400,5 +402,143 @@ func TestRefreshForArrivalSharedMailbox(t *testing.T) {
 	}
 	if !slices.Equal(s.reportedUIDs, []uint32{1, 2, 3}) {
 		t.Fatalf("reportedUIDs = %v, want [1 2 3]", s.reportedUIDs)
+	}
+}
+
+// TestIdleReportsArrivalBeforeSubscription pins the window between the last
+// command's Poll and IDLE subscribing: mail delivered there is announced by
+// the catch-up diff at IDLE entry, not left until the client leaves IDLE.
+func TestIdleReportsArrivalBeforeSubscription(t *testing.T) {
+	t.Run("inbox", func(t *testing.T) {
+		ms, ps := newPollTestStore(t, "INBOX")
+		for i := range 2 {
+			deliverPollTestMessage(t, ms, "INBOX", fmt.Sprintf("initial-%d", i))
+		}
+		addr := startPollTestServer(t, ms, ps)
+		updates := &mailboxUpdates{}
+		c := dialPollTestClient(t, addr, updates)
+		if _, err := c.Select("INBOX", nil).Wait(); err != nil {
+			t.Fatal(err)
+		}
+		// Delivered after the SELECT baseline and before IDLE exists.
+		deliverPollTestMessage(t, ms, "INBOX", "early")
+		idle, err := c.Idle()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = idle.Close() }()
+		waitFor(t, "EXISTS 3", func() bool { return slices.Contains(updates.exists(), 3) })
+	})
+	t.Run("shared", func(t *testing.T) {
+		e := newSharedEnv(t)
+		e.grant("Work", "lr")
+		updates := &mailboxUpdates{}
+		c := dialPollTestClient(t, e.startServer(), updates)
+		if _, err := c.Select(shWork, nil).Wait(); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.ms.DeliverMessage(shOwner, "Work", &bongov1.MailMeta{Guid: "early", Subject: "early", ReceivedAt: time.Now().Unix()}, 0); err != nil {
+			t.Fatal(err)
+		}
+		idle, err := c.Idle()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = idle.Close() }()
+		waitFor(t, "EXISTS 3", func() bool { return slices.Contains(updates.exists(), 3) })
+	})
+}
+
+// lockedUpdateWriter is a recordingUpdateWriter safe to read while idle runs in
+// another goroutine.
+type lockedUpdateWriter struct {
+	mu sync.Mutex
+	w  recordingUpdateWriter
+}
+
+func (l *lockedUpdateWriter) WriteNumMessages(n uint32) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.w.WriteNumMessages(n)
+}
+
+func (l *lockedUpdateWriter) WriteExpunge(seqNum uint32) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.w.WriteExpunge(seqNum)
+}
+
+func (l *lockedUpdateWriter) WriteMessageFlags(seqNum uint32, uid imap.UID, flags []imap.Flag) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.w.WriteMessageFlags(seqNum, uid, flags)
+}
+
+func (l *lockedUpdateWriter) exists() []uint32 {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return slices.Clone(l.w.numMessages)
+}
+
+// TestIdleNewMailAtOrBelowShownCount pins what IDLE does with a NewMail
+// notification whose count the client has already been shown: a duplicate
+// sends nothing, and a count of 0 (the store's scan failed) still gets the
+// real arrival to the client, by a diff against the store.
+func TestIdleNewMailAtOrBelowShownCount(t *testing.T) {
+	tests := []struct {
+		name string
+		// run happens while idling; it notifies and returns the EXISTS
+		// counts the client must have seen, in order, once it is done
+		run func(t *testing.T, ms *store.MailboxStore, n *Notifier) []uint32
+	}{
+		{
+			name: "duplicate of the catch-up is not repeated",
+			run: func(t *testing.T, ms *store.MailboxStore, n *Notifier) []uint32 {
+				// The catch-up reported 3; a late notification for the same
+				// arrival says 3 again, then a real arrival says 4.
+				n.Notify(pollTestUser, "INBOX", Notification{Type: NotifNewMail, ExistsCount: 3})
+				deliverPollTestMessage(t, ms, "INBOX", "next")
+				n.Notify(pollTestUser, "INBOX", Notification{Type: NotifNewMail, ExistsCount: 4})
+				return []uint32{3, 4}
+			},
+		},
+		{
+			name: "count of zero still announces the arrival",
+			run: func(t *testing.T, ms *store.MailboxStore, n *Notifier) []uint32 {
+				deliverPollTestMessage(t, ms, "INBOX", "next")
+				n.Notify(pollTestUser, "INBOX", Notification{Type: NotifNewMail, ExistsCount: 0})
+				return []uint32{3, 4}
+			},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			ms, _ := newPollTestStore(t, "INBOX")
+			for i := range 2 {
+				deliverPollTestMessage(t, ms, "INBOX", fmt.Sprintf("initial-%d", i))
+			}
+			s := newPollTestSession(t, ms, "INBOX")
+			n := NewNotifier()
+			s.notifier = n
+			// Arrives before IDLE, so the catch-up announces EXISTS 3, and
+			// seeing it means idle has subscribed.
+			deliverPollTestMessage(t, ms, "INBOX", "early")
+
+			w := &lockedUpdateWriter{}
+			w.w.allowExpunge = true
+			stop := make(chan struct{})
+			done := make(chan error, 1)
+			go func() { done <- s.idle(w, stop) }()
+			waitFor(t, "catch-up EXISTS 3", func() bool { return slices.Contains(w.exists(), 3) })
+
+			want := tc.run(t, ms, n)
+			last := want[len(want)-1]
+			waitFor(t, fmt.Sprintf("EXISTS %d", last), func() bool { return slices.Contains(w.exists(), last) })
+			close(stop)
+			if err := <-done; err != nil {
+				t.Fatalf("idle: %v", err)
+			}
+			assertSeqNums(t, w.exists(), want, "EXISTS during IDLE")
+		})
 	}
 }

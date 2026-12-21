@@ -569,7 +569,7 @@ func TestIMAPIdleEndsWhenStoreStartsErroring(t *testing.T) {
 			defer close(stop)
 
 			done := make(chan error, 1)
-			go func() { done <- s.Idle(nil, stop) }()
+			go func() { done <- s.idle(&recordingUpdateWriter{allowExpunge: true}, stop) }()
 
 			select {
 			case err := <-done:

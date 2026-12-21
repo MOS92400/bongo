@@ -238,26 +238,42 @@ func TestDKIMVerification(t *testing.T) {
 		t.Fatalf("SendMail: %v", err)
 	}
 
-	time.Sleep(2 * time.Second)
-
-	// Find the message (could be in INBOX or Junk depending on total score).
+	// Poll for the message (INBOX or Junk depending on total score). The
+	// antispam stage does real DNS lookups, so allow a slow runner a generous
+	// deadline. A read error is treated as "not yet", never fatal.
+	const findTimeout = 20 * time.Second
 	var foundMeta *bongov1.MailMeta
-	for _, mailbox := range []string{"INBOX", "Junk"} {
-		msgs, _, _ := a.Mailboxes.ListMessagesPaged(userID, mailbox, 0, 10)
-		for _, msg := range msgs {
-			meta := loadMailMeta(t, a, userID, msg.MailGuid)
-			if meta != nil && strings.Contains(meta.Subject, "DKIM Test") {
-				foundMeta = meta
+	var lastErr error
+	for deadline := time.Now().Add(findTimeout); foundMeta == nil; time.Sleep(100 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("could not find DKIM test message within %s (last error: %v)", findTimeout, lastErr)
+		}
+		for _, mailbox := range []string{"INBOX", "Junk"} {
+			msgs, _, err := a.Mailboxes.ListMessagesPaged(userID, mailbox, 0, 10)
+			if err != nil {
+				lastErr = fmt.Errorf("list %s: %w", mailbox, err)
+				continue
+			}
+			for _, msg := range msgs {
+				data, err := a.Store.Get([]byte(fmt.Sprintf("/user/%s/mail/%s", userID, msg.MailGuid)))
+				if err != nil {
+					lastErr = fmt.Errorf("get meta %s: %w", msg.MailGuid, err)
+					continue
+				}
+				var meta bongov1.MailMeta
+				if err := proto.Unmarshal(data, &meta); err != nil {
+					lastErr = fmt.Errorf("unmarshal meta %s: %w", msg.MailGuid, err)
+					continue
+				}
+				if strings.Contains(meta.Subject, "DKIM Test") {
+					foundMeta = &meta
+					break
+				}
+			}
+			if foundMeta != nil {
 				break
 			}
 		}
-		if foundMeta != nil {
-			break
-		}
-	}
-
-	if foundMeta == nil {
-		t.Fatal("could not find DKIM test message")
 	}
 
 	// DKIM should have failed.

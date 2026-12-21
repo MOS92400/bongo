@@ -72,6 +72,10 @@ func runAgentUntilReady(t *testing.T, cfg *config.Config) (*Agent, func()) {
 		}
 		if time.Now().After(deadline) {
 			cancel()
+			// Shutdown in the cleanup must not race a Run still starting.
+			if _, ok := waitRunStopped(done, runStopTimeout); !ok {
+				t.Error("Run did not return after cancel")
+			}
 			t.Fatal("agent not ready in time")
 		}
 		time.Sleep(50 * time.Millisecond)

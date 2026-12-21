@@ -381,11 +381,4 @@ Source: [prd-1.0-criteria.md](active/prd-1.0-criteria.md). US-A1 first: the oper
 
 ## Phase 61: 1.0 verification gaps (from 60.3) — 5 tasks completed 2026-12-20 (see [TASKS-archive.md](TASKS-archive.md))
 
-## Phase 62: Flaky CI tests (1.0)
-
-| # | Task | PRD | Status | Notes |
-|---|------|-----|--------|-------|
-| 62.1 | TestSharedIdleSeesNewMail (internal/imap) passes reliably under CI load: find what it waits on and replace any fixed wait with a bounded poll on the condition | [prd-1.0-criteria.md](active/prd-1.0-criteria.md) | TODO | Size S. 8.2 CI note; failed twice on 2026-12-19. Never weaken what it asserts |
-| 62.2 | TestIMAPBodystructureBombSurvives/tls-listing (internal/fetch) gets the same verdict every run: the forked child reported protocol=false code=protocol_error, so the classification and the wrapping of the error disagree under load | [prd-1.0-criteria.md](active/prd-1.0-criteria.md) | TODO | Size S. 8.2 CI note. Decide whether the bug is in the code (error not wrapped as fetchx.ErrProtocol on one path) or the test; a code bug is fixed with a failing test first |
-| 62.3 | TestShutdownIsIdempotent (internal/agent) has no race on its not-ready path: stop Run (cancel its context and wait for it to return) before calling Shutdown, and give readiness a bound that suits CI | [prd-1.0-criteria.md](active/prd-1.0-criteria.md) | TODO | Size S. 8.2 CI note. Check whether other tests in internal/agent share the same not-ready path (runWiringAgent was fixed in 2b4ff2f2) |
-| 62.4 | TestDKIMVerification (test/integration) polls for the delivered message with a bounded deadline in place of a fixed 2 s sleep, using the helper other integration tests use if one exists | [prd-1.0-criteria.md](active/prd-1.0-criteria.md) | TODO | Size S. 8.2 CI note. Integration build tag |
+## Phase 62: Flaky CI tests (1.0) — 4 tasks completed 2026-12-21 (see [TASKS-archive.md](TASKS-archive.md))
