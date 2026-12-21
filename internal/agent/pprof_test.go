@@ -5,7 +5,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -24,28 +23,28 @@ func pprofHarness(t *testing.T, pprofOn bool) (a *Agent, control, web string) {
 		addr := ln.Addr().String()
 		webAddr.Store(&addr)
 	}
+	ctx, cancel := context.WithCancel(context.Background())
 	runDone := make(chan error, 1)
-	go func() { runDone <- a.Run(context.Background()) }()
+	go func() { runDone <- a.Run(ctx) }()
+	runConsumed := false
 	t.Cleanup(func() {
-		_ = a.Shutdown()
-		select {
-		case <-runDone:
-		case <-time.After(20 * time.Second):
-			t.Error("Run did not return after Shutdown")
+		// Stop Run before Shutdown: Shutdown reads fields Run assigns while
+		// it starts.
+		cancel()
+		if !runConsumed {
+			if _, ok := waitRunStopped(runDone, runStopTimeout); !ok {
+				t.Error("Run did not return after cancel")
+			}
 		}
+		_ = a.Shutdown()
 	})
 
-	deadline := time.Now().Add(30 * time.Second)
-	for !a.Ready() {
-		if time.Now().After(deadline) {
-			t.Fatal("agent not ready")
+	if runErr, ready := waitAgentReady(a, runDone, 30*time.Second); !ready {
+		if runErr != nil {
+			runConsumed = true
+			t.Fatalf("Run exited before ready: %v", runErr)
 		}
-		select {
-		case err := <-runDone:
-			t.Fatalf("Run exited before ready: %v", err)
-		default:
-		}
-		runtime.Gosched()
+		t.Fatal("agent not ready")
 	}
 	bound := webAddr.Load()
 	if bound == nil {

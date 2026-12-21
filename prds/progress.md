@@ -2313,3 +2313,8 @@ Asked about the tag, the operator reversed decision 21: both findings fixed firs
 
 - Real bug: the library completes a command with net.ErrClosed when its writer loses the race with its reader, and mapErr turned that into ErrTransient after a refused BODYSTRUCTURE (1 in 72 Linux runs). mapErr now takes the reader recorded error: a decode refusal is ErrProtocol, timeouts and net errors stay transient. Advisor MINOR; orchestrator added the reader-timeout case, dropped the redundant deadline check (os.ErrDeadlineExceeded is a net.Error) and documented the Close precondition
 - PATTERN: [errors] When a library ends a command with a closed-connection error after its reader failed, use the reader recorded error as the cause
+
+## 2026-12-21 — 62.3 TestShutdownIsIdempotent (internal/agent) has no race on its not-ready path: stop Run (cancel its context and wait for it to return) before calling Shutdown, and give readiness a bound that suits CI — DONE
+
+- Tests only: TestShutdownIsIdempotent, TestShutdownStopsRealWorkersWithoutCtxCancel, pprofHarness, runAgentWithKeys and runAgentUntilReady cancel Run and wait for it before Shutdown or Fatal on the not-ready path; readiness 30 s for the shutdown and pprof tests. Full internal/agent -race green. Advisor MINOR; comment fixed; helper bounds recorded in PRD 8.2
+- PATTERN: [testing] On a not-ready path cancel Run and waitRunStopped before Shutdown; never read done again after waitAgentReady consumed it
