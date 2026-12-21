@@ -1243,7 +1243,7 @@ func (s *session) idle(w updateWriter, stop <-chan struct{}) error {
 				// from a store scan that failed. Never send it; diff against
 				// the store instead, which reports nothing for a duplicate
 				// and the real arrivals otherwise.
-				if notif.ExistsCount <= uint32(len(s.reportedUIDs)) {
+				if int(notif.ExistsCount) <= len(s.reportedUIDs) {
 					if err := s.pollUpdates(w, true); err != nil {
 						return err
 					}
