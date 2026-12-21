@@ -1108,6 +1108,9 @@ Not planned:
   setting `httpServer`, which the race detector reported. A test problem:
   wait for `Run` to return (or cancel its context) before `Shutdown` on that
   path.
+  On 2026-12-20 also `TestDKIMVerification` (test/integration): it sends one
+  message, sleeps a fixed 2 s and then looks for it, and delivery took longer
+  on a busy runner. The four still failing are planned as Phase 62.
 - (operator, 2026-12-20; release scope 1.0, checked in 60.7) Storage at scale:
   the 1.0 load test also reports storage growth per account (Pebble, SQLite,
   Bleve and blobs) at its largest size. Expected to be fine, as earlier load
