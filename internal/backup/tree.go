@@ -61,8 +61,9 @@ func openTree(v validatedDir, create bool) (*tree, error) {
 
 func (t *tree) Close() error { return t.root.Close() }
 
-// ensureDir makes sure name is a directory (never a symlink or a file) with
-// mode 0700. With create false a missing entry is an error.
+// ensureDir makes sure name is a directory (never a symlink or a file),
+// creating it with mode 0700 (the umask can only narrow that). With create
+// false a missing entry is an error.
 func (t *tree) ensureDir(name string, create bool) error {
 	info, err := t.root.Lstat(name)
 	switch {
@@ -76,10 +77,16 @@ func (t *tree) ensureDir(name string, create bool) error {
 	case !create:
 		return invalidDir("%s has no %s directory", t.dir, name)
 	}
-	if err := t.root.Mkdir(name, dirModeAll); err != nil && !errors.Is(err, fs.ErrExist) {
+	err = t.root.Mkdir(name, dirModeAll)
+	if errors.Is(err, fs.ErrExist) {
+		// Created between the Lstat and the Mkdir: check it as an
+		// existing entry.
+		return t.ensureDir(name, false)
+	}
+	if err != nil {
 		return fmt.Errorf("creating %s: %w", name, err)
 	}
-	return t.root.Chmod(name, dirModeAll)
+	return nil
 }
 
 // lock takes the directory lock; the returned func releases it.
