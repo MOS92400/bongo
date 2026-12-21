@@ -2318,3 +2318,7 @@ Asked about the tag, the operator reversed decision 21: both findings fixed firs
 
 - Tests only: TestShutdownIsIdempotent, TestShutdownStopsRealWorkersWithoutCtxCancel, pprofHarness, runAgentWithKeys and runAgentUntilReady cancel Run and wait for it before Shutdown or Fatal on the not-ready path; readiness 30 s for the shutdown and pprof tests. Full internal/agent -race green. Advisor MINOR; comment fixed; helper bounds recorded in PRD 8.2
 - PATTERN: [testing] On a not-ready path cancel Run and waitRunStopped before Shutdown; never read done again after waitAgentReady consumed it
+
+## 2026-12-21 — 62.4 TestDKIMVerification (test/integration) polls for the delivered message with a bounded deadline in place of a fixed 2 s sleep, using the helper other integration tests use if one exists — DONE
+
+- TestDKIMVerification polls INBOX and Junk for 20 s in place of a fixed 2 s sleep; verdict assertions unchanged; -count=10 green. Advisor MINOR; the other fixed delivery sleeps in test/integration are listed in PRD 8.2
