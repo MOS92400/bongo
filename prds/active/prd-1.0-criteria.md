@@ -1135,6 +1135,13 @@ Not planned:
   would serve all four), filters_test.go (three), vacation_test.go,
   imap_test.go and pop3_test.go; antispam_test.go:73, filters_test.go:381 and
   outbound_test.go:262 are not yet classified.
+- (CI, 2026-12-22; release scope 1.0, test-only)
+  `TestNotificationForUnknownMessageIsSkipped` (internal/imap) failed once on
+  #356, a documentation change; 160 local runs with the race detector passed.
+  It delivers a message silently right after `+ idling` and expects the client
+  never to hear of it. Since Phase 62 IDLE diffs once after that reply, so on a
+  slow runner the message lands before the diff and is correctly reported. The
+  test needs to wait until the diff is done before it delivers.
 - (CI, 2026-12-21; release scope 1.0, test-only) Port flake in the agent
   tests: `TestShutdownStopsRealWorkersWithoutCtxCancel` failed once on #353
   with "web listen: listen tcp 127.0.0.1:…: bind: address already in use" and
