@@ -65,10 +65,11 @@ Runs follow these rules (PRD section 6.1.1):
    hardware is the last test of the series and is reported separately.
 3. Use local disk for the account, message rate and connection stages. It is
    the best case and what a one-server installation most likely runs.
-4. Use a mounted volume for the storage scale stage. Load it once, snapshot it,
-   and move it between machine sizes. Use the same volume type for every size,
-   so the only change between runs is CPU and memory.
-5. Restore the snapshot before every run. Each run adds mail, so two runs
+4. Use a mounted volume for the storage scale stage. Load it once, keep a
+   copy of the loaded data (section 6), and move the volume between machine
+   sizes. Use the same volume type for every size, so the only change between
+   runs is CPU and memory.
+5. Restore the loaded data before every run. Each run adds mail, so two runs
    compare only from the same starting data.
 6. Make one comparison run on the same machine with each disk type (local and
    volume).
@@ -97,7 +98,7 @@ Expected cost of the run, for the operator to fill in before it starts:
 |---|---|
 | Server, per hour and for the planned hours | |
 | Generator, per hour and for the planned hours | |
-| Volume and snapshot, per month and for the planned days | |
+| Volume, and space for the copy of the loaded data, per month and for the planned days | |
 | Traffic | |
 | Total | |
 
@@ -395,9 +396,21 @@ go test -bench BulkLoad ./scripts/loadgen/
 
 Plan the load time from your own figure.
 
-**Snapshot.** When the data is loaded and the server is stopped, snapshot the
-volume at the provider. Name the snapshot with the seed, user count and message
-count. Restore it before every run (section 9).
+**Copy of the loaded data.** When the data is loaded and the server is stopped,
+make a compressed copy of the data directory. Name it with the seed, user count
+and message count, and restore it before every run (section 9). Keep it outside
+the data directory, on a disk with room for it; on the same disk it takes space
+the storage and disk-full stages then do not have. For example (needs `zstd`):
+
+```sh
+sudo systemctl stop bongo
+sudo tar --zstd --numeric-owner -cpf /root/loaded-SEED-USERS-MESSAGES.tar.zst \
+  -C /var/lib/bongo/data .
+sudo zstd -t /root/loaded-SEED-USERS-MESSAGES.tar.zst
+```
+
+Some providers can snapshot a volume, which does the same job. Hetzner Cloud
+cannot: its snapshots cover a server's local disk, not an attached volume.
 
 ## 7. The stages
 
@@ -563,7 +576,7 @@ Purpose: show how much of the limit is scanning work that remote agents could
 take. About 2 to 4 hours. Stop the server, set `antivirus.clamav.enabled =
 false` in its config, start it, and repeat 7.1 with new file names
 (`ramp-noscan-*`). The built-in spam scorer cannot be turned off; this run
-removes the virus scan only. Restore the snapshot first (section 9), and set
+removes the virus scan only. Restore the loaded data first (section 9), and set
 the key back afterwards.
 
 ### 7.3 Ramp, mixed traffic
@@ -681,7 +694,7 @@ range of the previous step.
 ### 7.6 Storage scale
 
 Purpose: raise the message count in steps of 10 times. 1 to 3 days. At each
-step load the data (section 6, the bulk loader), snapshot, start the server and
+step load the data (section 6, the bulk loader), copy it, start the server and
 record: disk used, the unique blob count and deduplication share, index size on
 disk (`du` of the data directory), and the background job times
 (`bongo_blob_gc_pass_seconds`, `bongo_raft_snapshot_seconds`, index rebuild and
@@ -766,7 +779,7 @@ are both behind. The bound is set by the operator from the baseline run; it is
 
 Purpose: restart under load, near-full disk and queue backlog. 1 to 2 hours.
 Run the 7.3 load at a steady rate. Then, one at a time, with the sampler
-running and restoring the snapshot between them:
+running and restoring the loaded data between them:
 
 1. Restart the server (`systemctl restart bongo`). Record how long it takes to
    accept connections and whether any mail is lost (the probe counts it).
@@ -954,11 +967,22 @@ the setup and repeat the run.
 
 ## 9. Restoring and moving the data
 
-Restore the snapshot before every run, so each run starts from the same data.
+Restore the loaded data before every run, so each run starts from the same data.
 
 1. Stop the server.
-2. Restore the snapshot to a new volume at the provider, or restore it in
-   place, and mount it at the data directory.
+2. Empty the data directory and unpack the copy from section 6 into it. Never
+   unpack over the old data: files the last run added would stay. Check the
+   path before running the `find`, which deletes everything below it:
+
+   ```sh
+   sudo zstd -t /root/loaded-SEED-USERS-MESSAGES.tar.zst &&
+     sudo find /var/lib/bongo/data -mindepth 1 -delete &&
+     sudo tar --zstd --numeric-owner -xpf /root/loaded-SEED-USERS-MESSAGES.tar.zst \
+       -C /var/lib/bongo/data
+   ```
+
+   With a volume snapshot, restore it to a new volume instead and mount that at
+   the data directory.
 3. Delete the previous run's output files from the generator (`ramp-mail-*`,
    `mixed-*`, `conn-*`, `soak-*` and `sink-summary.json`), or use new names.
    Never reuse a state file that does not match the restored data.
@@ -1013,7 +1037,8 @@ After the last run:
 2. Delete the generator's secrets: the `session-secret` file, `seed.state`,
    `bulk.state`, and any copy of the server's config.
 3. Delete the server and generator machines at the provider.
-4. Delete the volumes and the snapshots, unless you keep a snapshot on purpose.
+4. Delete the volumes, the copies of the loaded data and any snapshots, unless
+   you keep one on purpose.
 5. Delete the SSH tunnels' keys if you created them for the test, and the
    firewall rules and any extra addresses.
 6. Check the provider's bill and resource list the next day for anything left.
