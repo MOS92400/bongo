@@ -470,8 +470,9 @@ func TestOnlyLoaderUsesMailBatcher(t *testing.T) {
 		}
 		rel, _ := filepath.Rel(root, path)
 		if d.IsDir() {
-			switch rel {
-			case ".git", ".claude", "scripts", "node_modules":
+			// Like the go tool, skip dot directories: .git, .claude, and copies
+			// of the source that tools leave in directories of their own.
+			if rel == "scripts" || rel == "node_modules" || rel != "." && strings.HasPrefix(d.Name(), ".") {
 				return filepath.SkipDir
 			}
 			return nil

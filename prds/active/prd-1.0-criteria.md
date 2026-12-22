@@ -1223,6 +1223,13 @@ Not planned:
   the cost at its source; sharing one parse between the stages is then not
   needed. The header backfill item above has the same cost. Planned with the two
   items above as Phase 63.
+  Fixed in 63.3. Both ramps of 63.1 repeated on `main` at `f17a085d9967` (63.5):
+  CPU per delivered message 12 ms against 28 to four mailboxes, and 16 ms against
+  about 130 spread over 1,499; the spread ramp kept up with 50 a second at about
+  half of the server's CPU, with every probe seen. Merging is about 10% of CPU
+  and guessing no longer shows, both under the 15% set for follow-up work. The
+  new delivery limit was not reached. Figures:
+  `docs/design/load-test-results-phase63.md`.
 - (60.7 load test, 2026-12-22; test tooling) The load test report's "Blobs
   grown" and "Blob bytes grown" are not growth. The server sets both gauges
   only at its first blob GC pass, 15 minutes after the start, so the report
