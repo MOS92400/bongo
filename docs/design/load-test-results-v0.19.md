@@ -1,9 +1,9 @@
 # Load test results: v0.19 series
 
 The second run of the load test (`docs/load-testing.md`), 2026-12-04 to
-2026-12-14, on the same kind of machine as the first series
-(`docs/design/load-test-results.md`) and with its stages, so the figures
-compare directly. It counts delivered mail, not only mail accepted by SMTP.
+2026-12-14, on the same kind of server as the first series
+(`docs/design/load-test-results.md`) and with its stages, so the server figures
+compare. The load generator had a different CPU (section 1). It counts delivered mail, not only mail accepted by SMTP.
 Defects and candidates found are listed in PRD section 8.2
 (`prds/active/prd-1.0-criteria.md`, items marked "v0.19 load test"); this
 document refers to them rather than repeating the detail.
@@ -19,7 +19,7 @@ antispam on.
 | | |
 |---|---|
 | Server | Hetzner cx23: 2 shared vCPU (x86), 4 GB RAM, no swap, 38 GB local disk |
-| Load generator | A second cx23 on a private network |
+| Load generator | Hetzner cpx32: 4 shared vCPU (AMD), 8 GB RAM, on a private network. The first series used a cx33 (4 shared vCPU, 8 GB) |
 | Config | `deploy/loadtest.example.hcl`: antispam on, antivirus off, outbound mail to a test sink; pprof off for measured runs |
 | Test domain | `bongo.test` |
 

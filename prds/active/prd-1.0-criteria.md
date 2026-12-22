@@ -72,7 +72,10 @@ therefore start with measurement (US-S1, US-P1) and set targets from it.
 | R | Reliability on one node | US-R1 to US-R4 | v0.20 |
 | A | Account administration | US-A1 | v0.20 |
 | C | Compatibility and stability promises | US-C1 to US-C4 | v0.21 (1.0 release candidate) |
-| Q | Release quality | US-Q1 to US-Q4 | v0.21 then 1.0.0 |
+| Q | Release quality | US-Q1 to US-Q4 | v0.21, v0.22 then 1.0.0 |
+
+v0.22.0 is the second release candidate for 1.0: v0.21.0 plus the fixes of Phases
+60 to 63. The final load test figures (US-Q1) are taken on it.
 
 Phases D, E and F are specified in `prds/active/prd-administration-v0.17.md`
 and are not repeated here; 1.0 needs them done and verified.
