@@ -2333,3 +2333,8 @@ Asked about the tag, the operator reversed decision 21: both findings fixed firs
 - enmime v2.5.0; a text part whose bytes fit its declared set is not guessed, at most two parses. UTF-8 sent under any single-byte label is still repaired. Two follow-ups in PRD 8.2.
 - PATTERN: [parsing] enmime chooses to guess per parser, not per part: parse trusting labels, and graft only the misfit parts from a second, guessing parse
 - PATTERN: [testing] source-walking guard tests skip dot directories, as the go tool does: tools leave copies of the source there
+
+## 2026-12-22 — 63.4 The header backfill reads only the headers, and logs a cancelled pass as cancelled — DONE
+
+- headersFromBlob parses the header block only, with a parity test against the full parse; both backfills log a stopped pass as stopped. The rows this pass repairs come from rebuilds and full-queue catch-ups, which write headers_rev NULL; a load without them leaves none.
+- PATTERN: [ops] header-backfill logs nothing when no row was pending: check headers_rev in SQLite, do not wait for its log line
