@@ -43,5 +43,5 @@ echo
 echo "Loaded $USERS accounts x $MSGS messages (seed $SEED)."
 echo "State file: $STATE"
 echo "Copy it to the generator (mode 0600) and set STATE_FILE to it in loadtest.env."
-echo "Snapshot the data disk now (server stopped) if you want to restore it between runs."
+echo "To restore this data between runs, stop the server and copy it now (docs/RUNBOOK.md, section 6)."
 du -sh "$DATA"

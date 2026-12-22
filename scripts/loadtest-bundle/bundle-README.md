@@ -82,9 +82,9 @@ same numbers and seed always give the same data. Copy the state file it names
 to the generator as `generator/bulk.state` (mode 0600). It holds every test
 account's password, so it stays out of the results.
 
-If the data disk can be snapshotted, stop the server and snapshot it now, then
-restore it before each run. Each run adds mail, so runs compare only from the
-same starting data.
+Stop the server and make a compressed copy of the data directory now, then
+restore it before each run (`docs/RUNBOOK.md`, sections 6 and 9). Each run adds
+mail, so runs compare only from the same starting data.
 
 For a fresh store: `sudo systemctl stop bongo && sudo rm -rf /var/lib/bongo/data`,
 then run `bulk-load.sh` again.
@@ -141,7 +141,7 @@ For connections, raise `CONNECTIONS` between runs: 5,000, 15,000, 25,000 and
 beyond. On 2 vCPU the limit was the rate of new logins (TLS plus bcrypt),
 about 16 a second, not the number of open connections.
 
-Restore the snapshot between stages if you have one.
+Restore the loaded data between stages (`docs/RUNBOOK.md`, section 9).
 
 The runbook also describes these stages, which `run.sh` does not wrap:
 - account scale (7.5): a bigger `bulk-load.sh` and `ramp-mixed` again;
@@ -174,7 +174,7 @@ Delete these from the generator:
 - `generator/bulk.state`;
 - `generator/session-secret`, if `run.sh seed` was used.
 
-Then delete both VMs and any snapshots.
+Then delete both VMs, any volumes and any snapshots.
 
 ## Notes
 
