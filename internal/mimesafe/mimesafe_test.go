@@ -18,7 +18,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jhillyerd/enmime"
+	"github.com/jhillyerd/enmime/v2"
 
 	"github.com/bongo-project/bongo/internal/testutil"
 )
@@ -283,7 +283,7 @@ func FuzzCheck(f *testing.F) {
 // entry points, so no new site can bypass the depth and part limits.
 func TestNoDirectEnmimeParsing(t *testing.T) {
 	root := filepath.Join("..", "..")
-	banned := map[string]bool{"ReadEnvelope": true, "ReadParts": true, "NewParser": true}
+	banned := map[string]bool{"ReadEnvelope": true, "ReadParts": true, "NewParser": true, "EnvelopeFromPart": true}
 	var offenders []string
 
 	self := filepath.Join(root, "internal", "mimesafe")
@@ -295,8 +295,9 @@ func TestNoDirectEnmimeParsing(t *testing.T) {
 			if path == self {
 				return filepath.SkipDir
 			}
-			switch d.Name() {
-			case ".git", ".claude", "node_modules":
+			// Like the go tool, skip dot directories: .git, .claude, and copies
+			// of the source that tools leave in directories of their own.
+			if path != root && (strings.HasPrefix(d.Name(), ".") || d.Name() == "node_modules") {
 				return filepath.SkipDir
 			}
 			return nil
@@ -318,7 +319,11 @@ func TestNoDirectEnmimeParsing(t *testing.T) {
 		}
 		alias := ""
 		for _, imp := range file.Imports {
+			// The old module has the same parse functions and none of these rules.
 			if imp.Path.Value == `"github.com/jhillyerd/enmime"` {
+				offenders = append(offenders, path+": imports enmime v1")
+			}
+			if imp.Path.Value == `"github.com/jhillyerd/enmime/v2"` {
 				alias = "enmime"
 				if imp.Name != nil {
 					alias = imp.Name.Name

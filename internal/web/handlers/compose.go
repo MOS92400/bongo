@@ -18,7 +18,7 @@ import (
 
 	"github.com/a-h/templ"
 	"github.com/go-chi/chi/v5"
-	"github.com/jhillyerd/enmime"
+	"github.com/jhillyerd/enmime/v2"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/bongo-project/bongo/internal/i18n"

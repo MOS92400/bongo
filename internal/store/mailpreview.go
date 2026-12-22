@@ -4,7 +4,7 @@ import (
 	"mime"
 	"strings"
 
-	"github.com/jhillyerd/enmime"
+	"github.com/jhillyerd/enmime/v2"
 	"golang.org/x/net/html"
 )
 

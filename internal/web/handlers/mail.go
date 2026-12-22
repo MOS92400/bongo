@@ -21,7 +21,7 @@ import (
 
 	"github.com/a-h/templ"
 	"github.com/go-chi/chi/v5"
-	"github.com/jhillyerd/enmime"
+	"github.com/jhillyerd/enmime/v2"
 	"github.com/microcosm-cc/bluemonday"
 	"google.golang.org/protobuf/proto"
 

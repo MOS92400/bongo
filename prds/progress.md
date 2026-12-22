@@ -2327,3 +2327,9 @@ Asked about the tag, the operator reversed decision 21: both findings fixed firs
 
 - The IDLE test fences on a flag change before the silent delivery; the report measures blob growth between GC passes, or says why it cannot.
 - PATTERN: [testing] fence IDLE catch-up with a flag change on an announced message: EXISTS alone leaves a duplicate diff pending
+
+## 2026-12-22 — 63.3 Declared character sets are trusted: move to enmime v2 and skip the guess when the part declares a character set its bytes fit — DONE
+
+- enmime v2.5.0; a text part whose bytes fit its declared set is not guessed, at most two parses. UTF-8 sent under any single-byte label is still repaired. Two follow-ups in PRD 8.2.
+- PATTERN: [parsing] enmime chooses to guess per parser, not per part: parse trusting labels, and graft only the misfit parts from a second, guessing parse
+- PATTERN: [testing] source-walking guard tests skip dot directories, as the go tool does: tools leave copies of the source there

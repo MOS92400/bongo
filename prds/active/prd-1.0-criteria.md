@@ -1215,6 +1215,22 @@ Not planned:
   only at its first blob GC pass, 15 minutes after the start, so the report
   subtracts 0 and shows the total, bulk-loaded blobs included.
 
+- (63.3 review, 2026-12-22; release scope 1.x proposed) `mimesafe.Check` can
+  count too few parts: enmime decodes an RFC 2047 word in a `boundary`
+  parameter, and `multipartBoundary` considers only the literal value, so the
+  parts of such a message are not counted. `FuzzCheck` finds it within seconds,
+  and enmime v1 built the same tree. The depth limit still held for nested
+  messages, and enmime v2 stops at 10,000 parts, so the cost is bounded. Fix:
+  add the decoded boundary as a candidate and commit the input as a fuzz seed.
+- (63.3 review, 2026-12-22; release scope 1.x proposed) A `text/plain` or
+  `text/html` part inside a multipart that carries a `boundary` parameter is
+  text to enmime v2; v1 opened it as a multipart. The attachment policy's own
+  walker never looked inside such a part and relied on the parser cross-check,
+  so a blocked file hidden there is no longer caught. Bongo does not offer the
+  file as an attachment and a reader that follows the standard shows it as text,
+  so the exposure is small. Decide whether the policy looks inside such parts,
+  and pin the answer with a test.
+
 ### 8.3 US-R3 dispositions (2026-12-17)
 
 Every item in 8.2 of this PRD and of `prd-administration-v0.17.md` was checked

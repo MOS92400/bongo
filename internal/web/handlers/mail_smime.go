@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jhillyerd/enmime"
+	"github.com/jhillyerd/enmime/v2"
 
 	bongov1 "github.com/bongo-project/bongo/proto/bongo/v1"
 
@@ -121,13 +121,14 @@ func displayedPartIsSigned(env *enmime.Envelope, raw []byte, res smime.Result) b
 // the page can show comes from the first child, so the body and attachments
 // under the badge are the ones that were signed.
 //
-// enmime treats any part with a boundary parameter as a multipart whatever its
-// media type, so a signature part declaring one would grow children of its
-// own (an HTML body, an attachment) that the signature never covered. The
-// signature part must therefore have no children and no boundary, and as a
-// second line of defence every part in the tree and every attachment, inline
-// and other part enmime lists must be the first child or below it; the only
-// exception is the signature leaf, which the badge stands for.
+// enmime treats a nested part with a boundary parameter as a multipart whatever
+// its media type (text/plain and text/html excepted), so a signature part
+// declaring one would grow children of its own (an HTML body, an attachment)
+// that the signature never covered. The signature part must therefore have no
+// children and no boundary, and as a second line of defence every part in the
+// tree and every attachment, inline and other part enmime lists must be the
+// first child or below it; the only exception is the signature leaf, which the
+// badge stands for.
 func signedShapeMatches(env *enmime.Envelope) bool {
 	if env == nil || env.Root == nil {
 		return false
