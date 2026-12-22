@@ -2349,3 +2349,8 @@ Asked about the tag, the operator reversed decision 21: both findings fixed firs
 - FloorSegmentSize 20, chosen on the server: 100 was as slow as the default for 50-message mailboxes. 45 against 11 delivered/s at 50 offered. More segments, open files and prefix search time; docs/storage.md.
 - PATTERN: [performance] a merge floor does nothing for an index smaller than itself: test at the real mailbox size
 - PATTERN: [concurrency] take a new bleve batch after idx.Batch, not Reset: scorch may still read the old one
+
+## 2026-12-22 — 63.5 Measure again with the same two ramps and record before and after — DONE
+
+- Repeated on main f17a085d9967. Spread: every probe seen, p50 delay 0.2 s against 249 s, SMTP p95 43 ms against 1,573. Four: CPU per message 12 ms against 28. Merging 10% of CPU, guessing none. docs/design/load-test-results-phase63.md.
+- PATTERN: [testing] after restarting the server under test, wait for /metrics before the generator checks its tunnels
