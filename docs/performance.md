@@ -60,16 +60,31 @@ search indexes, uses each once (a write and a read), and counts `/dev/fd`:
 
 So the old comment "about three file descriptors" was right for a quiet
 database and low by about a factor of two under concurrent use. A search index
-holds fewer than a database on this machine. Larger indexes keep more segment
-files, which was not measured beyond six documents.
+holds fewer than a database on this machine at these sizes.
+
+Larger indexes keep more segment files open: one descriptor per segment plus one
+for `root.bolt`. Since the merge floor of per-user indexes is 20 documents
+(docs/storage.md), measured with `loadgen merge-floor --batch 1` once the index
+had settled (same machine, macOS 27.3, Go 1.27.5):
+
+| Messages in the index | 500 | 2,000 | 5,000 |
+|---|---|---|---|
+| Descriptors, merge floor 20 | 10 | 20 | 22 |
+| Descriptors, scorch's default floor of 2,000 | 2 | 2 | 3 |
+
+A merge in progress holds a few more for a moment (not measured). Above 5,000
+messages nothing was measured; scorch's planner would allow about 29 at 20,000
+messages, 34 at 100,000 and 44 at a million (computed from `CalcBudget`).
 
 **Sizing `RLIMIT_NOFILE`.** Take the two caps and multiply by the worst case,
 then add the listeners, connections and Pebble:
 
-    open files > 7 x max_open_user_dbs + 3 x max_open_search_indexes
+    open files > 7 x max_open_user_dbs + 45 x max_open_search_indexes
                  + connections + Pebble (a few hundred) + 256 spare
 
-With the defaults (256 and 128) that is about 2,200 plus connections. Raising
+With the defaults (256 and 128) that is about 8,200 plus connections. The 45 is
+the planner's allowance for a million-message mailbox; where mailboxes stay under
+about 5,000 messages, 25 is enough (about 5,600). Raising
 `storage.max_open_search_indexes` is only worth it when
 `bongo_search_index_evictions_total` climbs steadily.
 

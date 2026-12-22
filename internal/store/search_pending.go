@@ -9,14 +9,15 @@ import (
 // MailQueueDelay is the longest a mail document given to QueueMail waits before
 // it is written. Scorch writes and later merges a segment per batch, at 10-15 ms
 // of CPU however few documents the batch holds (12.6 ms a message one at a
-// time against 0.34 ms in batches of 64, on an 8,000-message index; merge-plan
-// settings and the persister nap made no useful difference). Live delivery at
-// moderate rates gave one message per batch, and segment merging became the
-// largest CPU cost of a loaded 2-vCPU server (27-43% in the 2026-12-08
-// load-test profile). Holding documents briefly lets a user's mail share a
-// batch. Every read or change of a user's mail documents writes that user's
-// pending ones first, so nothing ever sees the delay. A var so tests can
-// change it.
+// time against 0.34 ms in batches of 64, on an 8,000-message index, where
+// merge-plan settings and the persister nap made no useful difference; below
+// the default merge floor of 2,000 documents the floor does matter, see
+// userIndexMergeFloor). Live delivery at moderate rates gave one message per
+// batch, and segment merging became the largest CPU cost of a loaded 2-vCPU
+// server (27-43% in the 2026-12-08 load-test profile). Holding documents
+// briefly lets a user's mail share a batch. Every read or change of a user's
+// mail documents writes that user's pending ones first, so nothing ever sees
+// the delay. A var so tests can change it.
 var MailQueueDelay = time.Second
 
 // queuedMailMaxBytes caps the text one user's pending documents may hold before

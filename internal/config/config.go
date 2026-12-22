@@ -337,8 +337,9 @@ type StorageConfig struct {
 	MaxOpenUserDBs int `hcl:"max_open_user_dbs,optional" mapstructure:"max_open_user_dbs"`
 	// MaxOpenSearchIndexes caps the per-user search indexes held open at once
 	// (default 128). Beyond it the least recently used is closed and reopened
-	// on next use. A search index held about two descriptors in the
-	// measurement (docs/performance.md), so size RLIMIT_NOFILE for both caches.
+	// on next use. A search index holds two descriptors when small and about 22
+	// at 5,000 messages (docs/performance.md), so size RLIMIT_NOFILE for both
+	// caches.
 	MaxOpenSearchIndexes int `hcl:"max_open_search_indexes,optional" mapstructure:"max_open_search_indexes"`
 }
 
@@ -349,8 +350,8 @@ type StorageConfig struct {
 const maxOpenUserDBsLimit = 16384
 
 // maxOpenSearchIndexesLimit bounds storage.max_open_search_indexes. A search
-// index held about two descriptors in the measurement (docs/performance.md),
-// but the scorch segment files it keeps open grow with its size, so the bound
+// index holds two descriptors when small (docs/performance.md), but the scorch
+// segment files it keeps open grow with its size, so the bound
 // is a quarter of maxOpenUserDBsLimit rather than equal to it.
 const maxOpenSearchIndexesLimit = 4096
 

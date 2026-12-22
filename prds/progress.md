@@ -2338,3 +2338,14 @@ Asked about the tag, the operator reversed decision 21: both findings fixed firs
 
 - headersFromBlob parses the header block only, with a parity test against the full parse; both backfills log a stopped pass as stopped. The rows this pass repairs come from rebuilds and full-queue catch-ups, which write headers_rev NULL; a load without them leaves none.
 - PATTERN: [ops] header-backfill logs nothing when no row was pending: check headers_rev in SQLite, do not wait for its log line
+
+## 2026-12-22 — 63.1 Baseline on v0.21.0 with realistic text: bulk load with --body-text words, a settled copy, one mail ramp with the settings of 2026-12-22, and one ramp that spreads mail over many small mailboxes — DONE
+
+- Four mailboxes: 186/186 probes, p50 delay 0.5 s, SMTP p95 246 ms. Spread over 1,499 mailboxes: about 11 delivered/s, 19,816 left, p50 delay 249 s; merging 77% of CPU, not index eviction. PRD 8.2.
+- PATTERN: [testing] ramp over many mailboxes as well as a few: the four-mailbox ramp hid a fourfold delivery limit
+
+## 2026-12-22 — 63.2 A small mailbox's search index is not rewritten for every batch: set the merge planner's FloorSegmentSize in userIndexConfig — DONE
+
+- FloorSegmentSize 20, chosen on the server: 100 was as slow as the default for 50-message mailboxes. 45 against 11 delivered/s at 50 offered. More segments, open files and prefix search time; docs/storage.md.
+- PATTERN: [performance] a merge floor does nothing for an index smaller than itself: test at the real mailbox size
+- PATTERN: [concurrency] take a new bleve batch after idx.Batch, not Reset: scorch may still read the old one

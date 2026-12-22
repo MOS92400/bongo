@@ -1171,10 +1171,12 @@ Not planned:
   its first five minutes and the second with it already finished: median
   delivery delay 10.0 s against 5.4 s, SMTP p95 491 ms against 442 ms, and
   about 21.0 against 22.4 messages delivered per second in those five minutes.
-  Candidate fix, not tried yet: `mimesafe.ReadHeaderEnvelope`, which was added
+  Only rows written by an index rebuild or a full-queue catch-up need the pass:
+  a load whose queue never filled left none.
+  Fixed in 63.4 with `mimesafe.ReadHeaderEnvelope`, which was added
   for the same cost in IMAP `ENVELOPE` and reads only the top-level headers,
-  with a test that both give the same Cc and List-Id. Also, `RunPass` logs
-  "pass complete" when a shutdown cancelled the pass; it should say so.
+  with a test that both give the same Cc and List-Id. A pass that a shutdown
+  cancels no longer logs "pass complete".
 - (60.7 load test, 2026-12-22; release scope 1.0 proposed) Delivery to a mailbox
   with fewer than about 2,000 to 3,000 messages rewrites its whole search index
   for every batch. Bleve's merge planner counts any segment below
@@ -1199,6 +1201,17 @@ Not planned:
   to about 12 segments instead of one or two. Measure disk, open files and
   search time as well. The earlier merge-plan measurements (docs/storage.md,
   `search_pending.go`) did not vary the floor.
+  Baseline of 63.1, the same day, on v0.21.0 with word text (about 1.5 MB of
+  index per 50-message mailbox) and 31,500 messages at 25, then 50 a second.
+  To four mailboxes: 186 of 186 probes seen, median delay 0.5 s, maximum 5.5 s,
+  SMTP p95 246 ms. Spread over 1,499 mailboxes: about 11 delivered per second,
+  19,816 still waiting about 90 s after the end, median delay 249 s, SMTP p95
+  1,573 ms, resident memory 957 MB at most. Merging took 77% of CPU there, and
+  with the open index cap raised so that nothing was evicted, 74%.
+  Fixed in 63.2 with a floor of 20, not 100: below the floor every batch is still
+  merged with the whole index, and on the server 100 was as slow as the default
+  for these mailboxes, while 20 delivered about 45 per second at 50 offered.
+  Figures and costs: docs/storage.md, "The merge floor of a per-user index".
 - (60.7 load test, 2026-12-22; release scope 1.0 proposed) Character set
   guessing takes about half of the server's CPU in normal delivery (47 to 53% of
   the profiles at 25 and 50 messages per second, 8 KB plain text). enmime

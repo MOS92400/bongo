@@ -1045,19 +1045,45 @@ func init() {
 
 // userIndexConfig is the scorch runtime configuration of a per-user mail index.
 // Thousands of small indexes share one process, so each gets one persister
-// worker. The segment merge plan stays at scorch's defaults on purpose: a
-// tighter plan (3 segments per tier) saved no reproducible disk and made the
-// term counts of a per-message and a batched load of one plan differ (counts
-// include deleted documents until they merge). It is passed to both New and
-// Open, so indexes created before it existed get it too. The measurements are
-// in docs/storage.md ("The fixed cost of an account that has mail").
+// worker, and the merge planner's floor is userIndexMergeFloor. The rest of
+// the merge plan stays at scorch's defaults.
+//
+// It is passed to both New and Open, so indexes created before it get it too.
+// bleve also saves the creation config in the index's index_meta.json and
+// overlays the runtime config on it key by key, so dropping the key would not
+// return an index created with it to scorch's default: pass
+// FloorSegmentSize 2000 to do that. scorch ignores a misspelt field in the
+// merge plan, so TestUserIndexSmallBatchesDoNotRewriteIndex checks behaviour.
+//
+// The floor counts documents only while the persister option
+// MaxSizeInMemoryMergePerWorker is unset: setting it makes the planner budget
+// by file size instead. The measurements are in docs/storage.md ("The merge
+// floor of a per-user index").
 func userIndexConfig() map[string]interface{} {
+	return userIndexConfigWithFloor(userIndexMergeFloor)
+}
+
+// userIndexConfigWithFloor is userIndexConfig with the merge planner's
+// FloorSegmentSize given. It returns a new map each time: bleve writes the
+// index path and create flags into the map it is given.
+func userIndexConfigWithFloor(floor int) map[string]interface{} {
 	return map[string]interface{}{
 		"scorchPersisterOptions": map[string]interface{}{
 			"NumPersisterWorkers": 1,
 		},
+		"scorchMergePlanOptions": map[string]interface{}{
+			"FloorSegmentSize": floor,
+		},
 	}
 }
+
+// userIndexMergeFloor is the merge planner's FloorSegmentSize of a per-user
+// index, in documents. The planner counts a segment smaller than the floor as
+// that large, so scorch's default of 2,000 allows an index under 2,000
+// documents one segment and merges every batch with the whole of it. The same
+// holds below any other floor, so it must be well under the size of a small
+// mailbox: 100 made no difference on a server with 50 messages per mailbox.
+const userIndexMergeFloor = 20
 
 // OpenOrCreateUserIndex opens the per-user mail index in dir, creating it with
 // the mail mapping when it does not exist. It is the one place a per-user index
@@ -1070,6 +1096,19 @@ func OpenOrCreateUserIndex(dir string) (bleve.Index, error) {
 // per-user scorch settings. It exists for the storage tool's mapping comparison.
 func CreateUserIndex(dir string, m mapping.IndexMapping) (bleve.Index, error) {
 	return bleve.NewUsing(dir, m, bleve.Config.DefaultIndexType, scorch.Name, userIndexConfig())
+}
+
+// CreateUserIndexWithMergeFloor creates a per-user index in dir as the server
+// does, with another merge floor. It exists for the storage tool's comparison
+// of floors.
+func CreateUserIndexWithMergeFloor(dir string, floor int) (bleve.Index, error) {
+	return bleve.NewUsing(dir, mailIndexMapping(), bleve.Config.DefaultIndexType, scorch.Name, userIndexConfigWithFloor(floor))
+}
+
+// OpenOrCreateUserIndexWithMergeFloor reopens an index of
+// CreateUserIndexWithMergeFloor.
+func OpenOrCreateUserIndexWithMergeFloor(dir string, floor int) (bleve.Index, error) {
+	return openOrCreateIndex(dir, mailIndexMapping(), userIndexConfigWithFloor(floor))
 }
 
 // openOrCreateIndex opens the index in dir with the runtime config cfg (nil for

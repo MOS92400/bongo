@@ -716,6 +716,15 @@ no server. The method, the figures and the targets are in
   --storage-summary storage-summary.txt
 ```
 
+To compare values of the search index's merge floor (merge bytes, segments,
+disk, search latency and open files of one index), run `merge-floor`. It also
+needs no server; the figures are in [`docs/storage.md`](storage.md).
+
+```sh
+./loadgen merge-floor --target-allow 127.0.0.1 --test-domain bongo.test \
+  --floors 100,2000 --sizes 500,2000 --batch 5
+```
+
 ### 7.7 Soak
 
 Purpose: run at 70 to 80% of the limit for 24 to 72 hours. Blob garbage

@@ -333,7 +333,8 @@ func indexBatched(idx bleve.Index, docs []mailDoc, res *bleveResult) error {
 		if err := idx.Batch(batch); err != nil {
 			return fmt.Errorf("write batch: %w", err)
 		}
-		batch.Reset()
+		// A new batch, not Reset: scorch may still be reading the old one.
+		batch = idx.NewBatch()
 		n, size = 0, 0
 		return nil
 	}
