@@ -443,7 +443,7 @@ While any stage runs, watch `/metrics` (through the tunnel) for:
 | `bongo_pebble_wal_fsync_seconds`, `bongo_pebble_write_stalls_total`, `bongo_pebble_compaction_debt_bytes` | Disk sync and compaction. |
 | `bongo_protocol_connections` | Open connections by protocol. |
 | `bongo_user_dbs_open`, `bongo_user_db_evictions_total` | User database cache pressure. |
-| `bongo_blob_bytes`, `bongo_blobs` | Disk growth. |
+| `bongo_blob_bytes`, `bongo_blobs` | Disk growth. Set only by a blob GC pass, so 0 before the first (see below). |
 | `bongo_disk_bytes{component=...}` | Disk used by each component, in allocated bytes: `pebble`, `raft_log`, `raft_snapshots`, `blobs`, `sqlite`, `search` and `spool`. The components do not overlap (the Raft log lives inside the data Pebble and is taken out of `pebble`). `raft_log` is an estimate of sstable bytes only. `blobs` is the blob store's own counters, as stored on disk, and is absent until they are seeded. |
 | `bongo_pebble_disk_bytes{part=...}`, `bongo_pebble_wal_files{state=...}`, `bongo_pebble_flushes_total` | Pebble's own disk figure split into `tables` (live sstables), `tables_obsolete` (awaiting deletion), `wal` (live write-ahead logs, physical size), `wal_obsolete` (closed logs kept for reuse or awaiting deletion) and `other` (manifest, options, compaction output in progress), the live and obsolete log file counts, and the memtable flushes since start (a flush moves the log's contents into a table). The parts add up to the whole data Pebble, Raft log included (so to `pebble` plus `raft_log` above, read a moment apart). Read from Pebble's in-memory counters at scrape time, like the other `bongo_pebble_*` series; nothing is walked. |
 | `bongo_disk_usage_sampled_timestamp_seconds` | Unix time of the sample behind `bongo_disk_bytes`; 0 before the first. |
@@ -464,7 +464,9 @@ Some of these move only on a timer. `bongo_blobs`, `bongo_blob_bytes`,
 by the blob garbage collector's pass, which runs every 15 minutes (a constant,
 not a config key) and first 15 minutes after the server starts. A stage shorter
 than that, or a scrape taken before the first tick, shows them at zero: that is
-not a broken metric. `bongo_blob_gc_deleted_total` stays at zero for at least
+not a broken metric. The report's "Blob bytes grown" and "Blobs grown" need two
+passes inside the sampled window, so roughly 30 minutes of sampling from a fresh
+start (section 8). `bongo_blob_gc_deleted_total` stays at zero for at least
 the first hour, because a blob is deleted only when it is older than an hour
 and unreferenced on two passes in a row. `bongo_raft_snapshot_seconds` and
 `bongo_raft_snapshot_bytes` move only after `cluster.raft.snapshot_threshold`
@@ -816,6 +818,26 @@ metadata file. The report writes `ramp-mail-report.json` and
 `ramp-mail-report.md`. An input you do not give becomes a "not measured"
 section, never zeros. The config file is recorded as a SHA-256 only, never as
 a copy.
+
+"Blob bytes grown" and "Blobs grown" (JSON `server.blob_bytes_growth` and
+`server.blobs_growth`) run from the first to the last blob GC pass seen in the
+samples, not over the whole stage, and are negative when the store shrank. Both
+come from the same two scrapes. A scrape counts once
+`bongo_blob_gc_pass_seconds` has an observation, or both gauges are above zero,
+so the zeros a server shows before its first pass are not the baseline, and a
+store that really is empty after a pass is one. Without two passes (or with the
+gauges not exposed) the report prints `not measured (reason)`, the JSON omits
+both numbers and `server.blob_growth_not_measured` holds the reason. A samples
+file from an earlier `loadgen` has no pass count: there a gauge at zero counts as
+not set, and growth is measured only when the gauges changed or a restart
+separates the two readings.
+
+A report written by an earlier `loadgen` may hold the whole store, bulk-loaded
+mail included, as growth. Run `report` again on its samples file before
+comparing it. A new report of a stage too short for two passes omits both
+figures, so comparing it with a report that has them shows them as `missing`
+(and exits 5 where they are gated, see below). Two reports that both lack them
+have no row for them.
 
 Compare two runs, for example the same stage before and after a change, or
 on two disk types:

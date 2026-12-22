@@ -2322,3 +2322,8 @@ Asked about the tag, the operator reversed decision 21: both findings fixed firs
 ## 2026-12-21 — 62.4 TestDKIMVerification (test/integration) polls for the delivered message with a bounded deadline in place of a fixed 2 s sleep, using the helper other integration tests use if one exists — DONE
 
 - TestDKIMVerification polls INBOX and Junk for 20 s in place of a fixed 2 s sleep; verdict assertions unchanged; -count=10 green. Advisor MINOR; the other fixed delivery sleeps in test/integration are listed in PRD 8.2
+
+## 2026-12-22 — 63.6 Two small test and tooling fixes: TestNotificationForUnknownMessageIsSkipped waits for the IDLE diff before it delivers, and the load test report's blob growth figures are growth — DONE
+
+- The IDLE test fences on a flag change before the silent delivery; the report measures blob growth between GC passes, or says why it cannot.
+- PATTERN: [testing] fence IDLE catch-up with a flag change on an announced message: EXISTS alone leaves a duplicate diff pending

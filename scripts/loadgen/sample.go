@@ -42,6 +42,7 @@ const (
 	metricFDs       = "process_open_fds"
 	metricBlobBytes = "bongo_blob_bytes"
 	metricBlobs     = "bongo_blobs"
+	metricBlobGC    = "bongo_blob_gc_pass_seconds"
 	metricFsync     = "bongo_pebble_wal_fsync_seconds"
 
 	// Read by the baseline benchmark only; a report ignores them.
@@ -123,6 +124,10 @@ type sampleRecord struct {
 	BlobBytes  *float64     `json:"bongo_blob_bytes,omitempty"`
 	Blobs      *float64     `json:"bongo_blobs,omitempty"`
 	Fsync      *fsyncSample `json:"wal_fsync,omitempty"`
+	// BlobGCPasses counts the blob GC passes the server has observed since it
+	// started. The blob gauges read 0 until the first, so this is what tells
+	// an empty store from one not yet listed. Absent in older samples files.
+	BlobGCPasses *float64 `json:"bongo_blob_gc_passes,omitempty"`
 
 	// Gauges and histogram counts the baseline benchmark reads. Absent when
 	// the server does not expose the series.
@@ -472,6 +477,7 @@ func parseScrape(body []byte, rec *sampleRecord) error {
 	rec.OpenFDs = scalar(fams[metricFDs])
 	rec.BlobBytes = scalar(fams[metricBlobBytes])
 	rec.Blobs = scalar(fams[metricBlobs])
+	rec.BlobGCPasses = histCount(fams[metricBlobGC])
 	rec.QueueDepth = scalar(fams[metricQueueDepth])
 	rec.SearchBacklog = scalar(fams[metricSearchBacklog])
 	rec.SearchOldest = scalar(fams[metricSearchOldest])

@@ -466,11 +466,40 @@ func TestNotificationForUnknownMessageIsSkipped(t *testing.T) {
 		t.Fatalf("IDLE: %v", err)
 	}
 
+	// IDLE subscribes and then runs one catch-up diff, after the client has
+	// already been told it is idling. A silent delivery that lands before that
+	// diff is correctly reported by it, so the test must first know that the
+	// server has no diff left to run. A fence message, delivered through ms
+	// (the store the server shares) and then flagged, proves that: the
+	// session handles notifications in order, so once the FETCH for the flag
+	// change arrives, the arrival before it has been handled, along with any
+	// diff it or the entry to IDLE ran. Waiting for the EXISTS alone would not
+	// do, because the catch-up can announce the fence while its arrival
+	// notification is still queued, and that notification diffs again.
+	fence := deliverPollTestMessage(t, ms, "INBOX", "guid-fence")
+	waitFor(t, "the idling client to be sent the fence EXISTS", func() bool {
+		return slices.Contains(updates.exists(), 1)
+	})
+	// Flag and expunge notifications never diff, so passing a flag change of
+	// the fence also proves that everything queued before it has been handled.
+	passFence := func(flags uint32, want imap.Flag) {
+		t.Helper()
+		if err := ms.SetFlags(pollTestUser, "INBOX", fence, flags); err != nil {
+			t.Fatalf("SetFlags on the fence: %v", err)
+		}
+		waitFor(t, "the idling client to be sent the fence flags", func() bool {
+			return slices.ContainsFunc(updates.flags(), func(u flagUpdate) bool {
+				return u.uid == imap.UID(fence) && hasIMAPFlag(u.flags, want)
+			})
+		})
+	}
+	passFence(store.FlagSeen, imap.FlagSeen)
+
 	// Delivered through a second store over the same Pebble with no hub
 	// attached, so the arrival announces itself to nobody and the message lands
 	// without the idling client hearing about it. That is precisely the state
-	// the guard is for: the client's view is empty, so no sequence number
-	// addresses this message.
+	// the guard is for: the client's view holds the fence only, so no sequence
+	// number addresses this message.
 	//
 	// The detour is necessary because the apply itself now announces arrivals
 	// on every node. Delivering through ms -- which the server shares -- would
@@ -479,6 +508,7 @@ func TestNotificationForUnknownMessageIsSkipped(t *testing.T) {
 	silent := newDirectMailboxStore(ps)
 	uid := deliverPollTestMessage(t, silent, "INBOX", "guid-1")
 
+	// The fence is not \Deleted, so the EXPUNGE leaves it alone.
 	if err := ms.SetFlags(pollTestUser, "INBOX", uid, store.FlagDeleted); err != nil {
 		t.Fatalf("SetFlags \\Deleted: %v", err)
 	}
@@ -486,20 +516,27 @@ func TestNotificationForUnknownMessageIsSkipped(t *testing.T) {
 		t.Fatalf("Expunge: %v", err)
 	}
 
-	// There is nothing to wait for, so let the wrong behaviour have a window
-	// in which to show up.
-	time.Sleep(200 * time.Millisecond)
+	// Once this arrives, the silent message's flag and expunge notifications
+	// have been handled, so the absence of a response for it is not a matter
+	// of timing.
+	passFence(store.FlagSeen|store.FlagFlagged, imap.FlagFlagged)
 
+	gotExists := updates.exists()
 	gotExpunges := updates.expunges()
 	gotFlags := updates.flags()
 	if err := idle.Close(); err != nil {
 		t.Fatalf("ending IDLE: %v", err)
 	}
+	if !slices.Equal(gotExists, []uint32{1}) {
+		t.Errorf("client was sent EXISTS %v, want the fence only", gotExists)
+	}
 	if len(gotExpunges) != 0 {
 		t.Errorf("client was sent EXPUNGE %v for a message it was never shown; "+
 			"the only sequence number available is 0, which addresses nothing", gotExpunges)
 	}
-	if len(gotFlags) != 0 {
-		t.Errorf("client was sent flag updates %+v for a message it was never shown", gotFlags)
+	for _, u := range gotFlags {
+		if u.uid != imap.UID(fence) || u.seqNum == 0 {
+			t.Errorf("client was sent flag update %+v for a message it was never shown", u)
+		}
 	}
 }
