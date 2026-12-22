@@ -1203,12 +1203,13 @@ Not planned:
   guessing takes about half of the server's CPU in normal delivery (47 to 53% of
   the profiles at 25 and 50 messages per second, 8 KB plain text). enmime
   guesses for every text part, also when the part declares its character set,
-  and its `DisableCharacterDetection` option only ignores the result: the
+  and in v1.3.0 `DisableCharacterDetection` only ignores the result: the
   guessing still runs. Delivery parses each message four times (built-in
-  antispam, rules, deliver, search content). Candidates: parse once and share
-  the envelope between the stages, or skip the guess when a valid character set
-  is declared, which needs a change in enmime. The header backfill item above
-  has the same cost.
+  antispam, rules, deliver, search content). enmime v2.5.0 skips the guess when
+  a character set is declared and that option is set, so moving to it removes
+  the cost at its source; sharing one parse between the stages is then not
+  needed. The header backfill item above has the same cost. Planned with the two
+  items above as Phase 63.
 - (60.7 load test, 2026-12-22; test tooling) The load test report's "Blobs
   grown" and "Blob bytes grown" are not growth. The server sets both gauges
   only at its first blob GC pass, 15 minutes after the start, so the report
