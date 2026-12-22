@@ -1135,6 +1135,13 @@ Not planned:
   would serve all four), filters_test.go (three), vacation_test.go,
   imap_test.go and pop3_test.go; antispam_test.go:73, filters_test.go:381 and
   outbound_test.go:262 are not yet classified.
+- (CI, 2026-12-22; release scope 1.0, test-only)
+  `TestNotificationForUnknownMessageIsSkipped` (internal/imap) failed once on
+  #356, a documentation change; 160 local runs with the race detector passed.
+  It delivers a message silently right after `+ idling` and expects the client
+  never to hear of it. Since Phase 62 IDLE diffs once after that reply, so on a
+  slow runner the message lands before the diff and is correctly reported. The
+  test needs to wait until the diff is done before it delivers.
 - (CI, 2026-12-21; release scope 1.0, test-only) Port flake in the agent
   tests: `TestShutdownStopsRealWorkersWithoutCtxCancel` failed once on #353
   with "web listen: listen tcp 127.0.0.1:…: bind: address already in use" and
@@ -1151,6 +1158,39 @@ Not planned:
   automatic upgrade, so a problem in Pebble or the blob store becomes a layout
   change (for example along the lines of the original Bongo store), and need
   not land before 1.0.
+- (60.7 load test, 2026-12-22; release scope 1.0 proposed) The header backfill
+  decodes whole messages to read two headers. For each row whose MailMeta has
+  no Cc or no List-Id, `headersFromBlob` (`internal/cluster/headerbackfill.go`)
+  calls `mimesafe.ReadEnvelope`, which decodes every part and guesses its
+  character set. After a bulk load of 75,000 messages the server, with no other
+  load, used about 70% of one core on a cx23 (2 shared vCPU); about 80% of that
+  was character set detection. The 200 ms pause between batches does not limit
+  it much. It affects the time after a bulk load or an index rebuild, not
+  normal delivery, which fills the columns itself.
+  Two mail ramps on v0.21.0, one run each, the first with the pass running for
+  its first five minutes and the second with it already finished: median
+  delivery delay 10.0 s against 5.4 s, SMTP p95 491 ms against 442 ms, and
+  about 21.0 against 22.4 messages delivered per second in those five minutes.
+  Candidate fix, not tried yet: `mimesafe.ReadHeaderEnvelope`, which was added
+  for the same cost in IMAP `ENVELOPE` and reads only the top-level headers,
+  with a test that both give the same Cc and List-Id. Also, `RunPass` logs
+  "pass complete" when a shutdown cancelled the pass; it should say so.
+- (60.7 load test, 2026-12-22; release scope 1.0 proposed) Delivery is slow for
+  the first messages after a bulk load, cause not known. In both ramps the
+  server delivered about 22 messages per second at about 62 ms of CPU each,
+  below the 25 per second offered, and then sped up within about a minute to
+  about 50 per second at about 23 ms. Heap allocations fell from about 115,000
+  objects per message to about 10,000. The header backfill is not the cause:
+  the second ramp ran without it and shows the same. The change came after
+  about 10,500 messages in both runs, which is about 7 for each of the 1,500
+  users, so work per mailbox after the load (for example Bleve merging the
+  loaded segments) is a candidate. It is not proven: the time since the server
+  start was also about the same, 10 to 11 minutes. Next step: a CPU and an
+  allocation profile in the slow phase and in the fast one.
+- (60.7 load test, 2026-12-22; test tooling) The load test report's "Blobs
+  grown" and "Blob bytes grown" are not growth. The server sets both gauges
+  only at its first blob GC pass, 15 minutes after the start, so the report
+  subtracts 0 and shows the total, bulk-loaded blobs included.
 
 ### 8.3 US-R3 dispositions (2026-12-17)
 
