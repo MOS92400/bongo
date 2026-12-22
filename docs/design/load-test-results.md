@@ -22,7 +22,7 @@ final run uses the same kind of shared-vCPU machine (decision 17).
 |---|---|
 | Server | Hetzner cx23: 2 shared vCPU (x86), 4 GB RAM, no swap, ext4 |
 | Disk | 38 GB local root disk (stages 7.1 to 7.5); 100 GB network volume at `/mnt/loadtest` (stages 7.6 to 7.8) |
-| Generator | Hetzner cx23, same type, private network to the server |
+| Generator | Hetzner cx33: 4 shared vCPU, 8 GB RAM, private network to the server |
 | Bongo | v0.15.3-2-g27d4650 (7.1 to 7.4), v0.15.9 (7.5, 7.6), v0.15.10 (7.7), v0.15.12 (7.8) |
 | Config | `deploy/loadtest.example.hcl`, outbound relay to the loadgen sink, ClamAV off, antispam on, no DKIM key for the test domain |
 | Domain | `bongo.test` (RFC 6761), self-signed certificate |
