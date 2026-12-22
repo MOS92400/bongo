@@ -421,6 +421,9 @@ func TestUserIndexConfigPinned(t *testing.T) {
 		"scorchPersisterOptions": map[string]interface{}{
 			"NumPersisterWorkers": 1,
 		},
+		"scorchMergePlanOptions": map[string]interface{}{
+			"FloorSegmentSize": 20,
+		},
 	}
 	if got := userIndexConfig(); !reflect.DeepEqual(got, want) {
 		t.Errorf("userIndexConfig() = %v, want %v", got, want)

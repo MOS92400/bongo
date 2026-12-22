@@ -4,7 +4,7 @@ import (
 	"mime"
 	"strings"
 
-	"github.com/jhillyerd/enmime"
+	"github.com/jhillyerd/enmime/v2"
 )
 
 // maxParts bounds how many parts of a message are looked at.

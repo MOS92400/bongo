@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/jhillyerd/enmime"
+	"github.com/jhillyerd/enmime/v2"
 )
 
 // envelopeHeaders are the headers the IMAP ENVELOPE is built from.
@@ -55,8 +55,10 @@ func TestReadHeaderEnvelopeMatchesFullParse(t *testing.T) {
 			"\xe9t\xe9\r\n--XX\r\nContent-Type: application/octet-stream\r\nContent-Transfer-Encoding: base64\r\n\r\n" +
 			"AAEC\r\n--XX--\r\n",
 		"header only, no blank line": "From: ann@example.com\r\nSubject: no body\r\n",
-		"bad address list":           "From: <<<broken\r\nTo: ok@example.com\r\nSubject: x\r\n\r\nbody\r\n",
-		"bcc":                        "From: a@example.com\r\nBcc: hidden@example.com\r\nSubject: b\r\n\r\nbody\r\n",
+		"spaces inside angle brackets": "From: <a@exam ple.com>\r\nTo: <a @example.com>, <b@ example.com >\r\n" +
+			"Cc: A <x@ex ample.com>, b@example.com\r\nReply-To: <a@example.com> <b@example.com>\r\n\r\nbody\r\n",
+		"bad address list": "From: <<<broken\r\nTo: ok@example.com\r\nSubject: x\r\n\r\nbody\r\n",
+		"bcc":              "From: a@example.com\r\nBcc: hidden@example.com\r\nSubject: b\r\n\r\nbody\r\n",
 	}
 	files, err := filepath.Glob(filepath.Join("..", "..", "testdata", "demo", "mail", "eml", "*.eml"))
 	if err != nil {

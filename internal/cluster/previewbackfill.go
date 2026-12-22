@@ -85,15 +85,20 @@ func (b *PreviewBackfill) RunPass(ctx context.Context) int {
 		return 0
 	}
 	filled := 0
+	stopped := false
 	b.unreadable = 0
 	for _, userID := range ids {
 		n, ok := b.backfillUser(ctx, userID)
 		filled += n
 		if !ok {
+			stopped = true
 			break
 		}
 	}
-	if filled > 0 {
+	switch {
+	case stopped:
+		b.logger.Info("preview-backfill: pass stopped before the end", "filled", filled)
+	case filled > 0:
 		b.logger.Info("preview-backfill: pass complete", "filled", filled)
 	}
 	if b.unreadable > 0 {

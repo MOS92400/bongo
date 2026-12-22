@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/jhillyerd/enmime"
+	"github.com/jhillyerd/enmime/v2"
 )
 
 // quirkHeaders are Content-Type spellings enmime nests on that a strict reader
@@ -24,6 +24,10 @@ var quirkHeaders = map[string]string{
 	"unterminated quote":      "Content-Type: multipart/mixed; boundary=\"%s;",
 	"junk before parameter":   "Content-Type:0\"BoundArY=;BoundArY=%s",
 	"upper case name":         "CONTENT-TYPE: MULTIPART/MIXED; BOUNDARY=%s",
+	// enmime v2 matches repeated parameters by exact name, so these now parse.
+	"suffix-named parameter first": "Content-Type: multipart/mixed; xboundary=x; boundary=%s",
+	"boundary inside a value":      "Content-Type: multipart/mixed; note=\"boundary=x\"; boundary=%s",
+	"repeated in another case":     "Content-Type: multipart/mixed; boundary=%s; BOUNDARY=x",
 }
 
 func quirkChain(format string, depth int) []byte {

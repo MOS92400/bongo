@@ -95,7 +95,12 @@ func renderMarkdown(d *reportDoc) string {
 		w("| CPU, cores (average / maximum) | %s / %s |\n", num(s.CPUCoresAvg), num(s.CPUCoresMax))
 		w("| Resident memory, bytes (average / maximum) | %s |\n", stat(s.Memory))
 		w("| Open files (average / maximum) | %s |\n", stat(s.OpenFiles))
-		w("| Blob bytes grown | %s |\n| Blobs grown | %s |\n", num(s.BlobBytesGrowth), num(s.BlobsGrowth))
+		bytesGrown, blobsGrown := num(s.BlobBytesGrowth), num(s.BlobsGrowth)
+		if s.BlobGrowthNotMeasured != "" {
+			bytesGrown = "not measured (" + s.BlobGrowthNotMeasured + ")"
+			blobsGrown = bytesGrown
+		}
+		w("| Blob bytes grown | %s |\n| Blobs grown | %s |\n", bytesGrown, blobsGrown)
 		w("| WAL fsync, upper bound of p50 / p95 / p99, ms | %s / %s / %s (%d fsyncs) |\n", bound(s.FsyncP50Ms, s.FsyncP50OverMs), bound(s.FsyncP95Ms, s.FsyncP95OverMs), bound(s.FsyncP99Ms, s.FsyncP99OverMs), s.FsyncCount)
 		w("| WAL fsync, worst interval p99, upper bound, ms | %s |\n\n", bound(s.FsyncMaxIntP99Ms, s.FsyncMaxIntP99OverMs))
 		w("%s. The fsync buckets are coarse, so those figures are upper bounds; a figure shown as \">X\" fell beyond the last bucket and is a lower bound.\n\n", capitalise(s.DiskNote))

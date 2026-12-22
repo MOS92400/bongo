@@ -4,7 +4,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/jhillyerd/enmime"
+	"github.com/jhillyerd/enmime/v2"
 
 	"github.com/bongo-project/bongo/internal/mimesafe"
 	bongov1 "github.com/bongo-project/bongo/proto/bongo/v1"

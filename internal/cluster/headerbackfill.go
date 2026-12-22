@@ -126,14 +126,19 @@ func (b *HeaderBackfill) RunPass(ctx context.Context) int {
 		return 0
 	}
 	filled := 0
+	stopped := false
 	for _, userID := range ids {
 		n, ok := b.backfillUser(ctx, userID)
 		filled += n
 		if !ok {
+			stopped = true
 			break
 		}
 	}
-	if filled > 0 {
+	switch {
+	case stopped:
+		b.logger.Info("header-backfill: pass stopped before the end", "filled", filled)
+	case filled > 0:
 		b.logger.Info("header-backfill: pass complete", "filled", filled)
 	}
 	return filled
@@ -259,7 +264,8 @@ func (b *HeaderBackfill) fill(w headerWriter, userID, guid string, mine map[stri
 }
 
 // headersFromBlob reads the List-Id and Cc headers of a message whose MailMeta
-// did not record them, with the extraction delivery uses. It returns zero
+// did not record them, with the extraction delivery uses. Only the header block
+// is parsed: the body is not needed and is most of the cost. It returns zero
 // values when the blob is missing or unreadable.
 func (b *HeaderBackfill) headersFromBlob(meta *bongov1.MailMeta) (listID string, cc []string) {
 	if b.blobs == nil || meta.GetRawMessage().GetHash() == "" {
@@ -270,7 +276,7 @@ func (b *HeaderBackfill) headersFromBlob(meta *bongov1.MailMeta) (listID string,
 		b.logger.Debug("header-backfill: blob unreadable", "guid", meta.GetGuid(), "error", err)
 		return "", nil
 	}
-	env, _, err := mimesafe.ReadEnvelope(raw)
+	env, err := mimesafe.ReadHeaderEnvelope(raw)
 	if err != nil || env == nil {
 		return "", nil
 	}

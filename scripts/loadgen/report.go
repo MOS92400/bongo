@@ -69,7 +69,11 @@ Notes on the numbers:
   - IMAP, POP3 and DAV times come from the clients summary, from a histogram
     with about 6% resolution (log2 buckets, up to 2x high, before v0.19).
   - Disk growth is bongo_blob_bytes and bongo_blobs. The server exposes no
-    Pebble, SQLite or Bleve size, so those are not covered.
+    Pebble, SQLite or Bleve size, so those are not covered. The server sets
+    both only in a blob GC pass (every 15 minutes, the first 15 minutes after
+    start), so growth runs from the first to the last pass seen in the
+    samples, not over the whole stage. With fewer than two passes it is "not
+    measured", with the reason (JSON: blob_growth_not_measured).
   - WAL fsync times are upper bounds of coarse histogram buckets. A rank
     beyond the last finite bucket is a lower bound, in the *_over_ms fields.
 
@@ -202,8 +206,16 @@ type serverSection struct {
 	Memory      *resourceStat `json:"resident_memory_bytes,omitempty"`
 	OpenFiles   *resourceStat `json:"open_fds,omitempty"`
 
-	BlobBytesGrowth *float64 `json:"blob_bytes_growth,omitempty"`
-	BlobsGrowth     *float64 `json:"blobs_growth,omitempty"`
+	// The blob growth figures run from the first to the last blob GC pass
+	// seen in the samples, not over the whole stage, and are negative when
+	// the store shrank. Both are absent when not measured, and then
+	// BlobGrowthNotMeasured says why. Reports from a loadgen that predates
+	// that field may hold the store's total here instead, because the first
+	// scrape read the gauges before the server had set them; running report
+	// again on the samples file corrects them.
+	BlobBytesGrowth       *float64 `json:"blob_bytes_growth,omitempty"`
+	BlobsGrowth           *float64 `json:"blobs_growth,omitempty"`
+	BlobGrowthNotMeasured string   `json:"blob_growth_not_measured,omitempty"`
 
 	FsyncCount       int64    `json:"wal_fsync_count"`
 	FsyncP50Ms       *float64 `json:"wal_fsync_p50_upper_ms,omitempty"`
@@ -677,23 +689,7 @@ func analyseSamples(recs []sampleRecord) *serverSection {
 	}
 	s.Memory = stat(func(r sampleRecord) *float64 { return r.RSSBytes })
 	s.OpenFiles = stat(func(r sampleRecord) *float64 { return r.OpenFDs })
-	growth := func(get func(sampleRecord) *float64) *float64 {
-		var first, last *float64
-		for _, r := range ok {
-			if p := get(r); p != nil {
-				if first == nil {
-					first = p
-				}
-				last = p
-			}
-		}
-		if first == nil {
-			return nil
-		}
-		return ptr(*last - *first)
-	}
-	s.BlobBytesGrowth = growth(func(r sampleRecord) *float64 { return r.BlobBytes })
-	s.BlobsGrowth = growth(func(r sampleRecord) *float64 { return r.Blobs })
+	analyseBlobGrowth(ok, s)
 
 	analyseFsync(ok, s)
 
@@ -712,6 +708,63 @@ func analyseSamples(recs []sampleRecord) *serverSection {
 		}
 	}
 	return s
+}
+
+// Why the blob growth was not measured. Fixed text: it goes into the report.
+const (
+	blobNoScrape    = "no scrape succeeded"
+	blobNotExposed  = "the server did not expose bongo_blobs and bongo_blob_bytes"
+	blobNeverSet    = "no blob GC pass was seen in the samples; the server sets the gauges only in a pass, which first runs 15 minutes after start and never with storage.blob_gc off"
+	blobNeverSetOld = "the blob gauges read 0 in every sample, and the samples file holds no blob GC pass count, so 0 cannot be told from not set"
+	blobSingleGC    = "only one blob GC pass was seen in the samples; growth needs two, and passes run every 15 minutes"
+)
+
+// analyseBlobGrowth subtracts the first scrape that shows a blob GC pass from
+// the last one. The server's blob gauges read 0 until its first pass, so a
+// scrape counts only when a pass was observed or both gauges are above 0 (the
+// gauges are set shortly before the pass is observed). Both figures come from
+// the same two scrapes, so they describe the same passes.
+func analyseBlobGrowth(ok []sampleRecord, s *serverSection) {
+	var first, last *sampleRecord
+	// restarted: a scrape with the gauges not set lies between first and last,
+	// so last is a later pass even if it reads the same as first.
+	var exposed, counted, unset, restarted bool
+	for i := range ok {
+		r := &ok[i]
+		if r.BlobBytes == nil || r.Blobs == nil {
+			continue
+		}
+		exposed = true
+		counted = counted || r.BlobGCPasses != nil
+		if passes := r.BlobGCPasses; (passes == nil || *passes < 1) && (*r.BlobBytes <= 0 || *r.Blobs <= 0) {
+			unset = first != nil
+			continue
+		}
+		if first == nil {
+			first = r
+		}
+		last, restarted = r, restarted || unset
+	}
+	switch {
+	case len(ok) == 0:
+		s.BlobGrowthNotMeasured = blobNoScrape
+	case !exposed:
+		s.BlobGrowthNotMeasured = blobNotExposed
+	case first == nil && !counted:
+		s.BlobGrowthNotMeasured = blobNeverSetOld
+	case first == nil:
+		s.BlobGrowthNotMeasured = blobNeverSet
+	case !restarted && *first.BlobBytes == *last.BlobBytes && *first.Blobs == *last.Blobs && !passesDiffer(first, last):
+		s.BlobGrowthNotMeasured = blobSingleGC
+	default:
+		s.BlobBytesGrowth = ptr(*last.BlobBytes - *first.BlobBytes)
+		s.BlobsGrowth = ptr(*last.Blobs - *first.Blobs)
+	}
+}
+
+// passesDiffer says whether two scrapes hold different blob GC pass counts.
+func passesDiffer(a, b *sampleRecord) bool {
+	return a.BlobGCPasses != nil && b.BlobGCPasses != nil && *a.BlobGCPasses != *b.BlobGCPasses
 }
 
 // analyseFsync adds the per-interval bucket differences of the WAL fsync

@@ -63,7 +63,7 @@ deprecated keys in your file.
 | `storage.min_free_mb` | int | 1024 | restart | stable | MinFreeMB is the free space, in MiB, below which the server refuses new mail, uploads and DAV writes (default 1024; 0 disables the check). |
 | `storage.min_free_inodes` | int | 100000 | restart | stable | MinFreeInodes is the free-inode count below which the server refuses the same new work as MinFreeMB does (default 100000; 0 disables the check). A filesystem that reports no inode total (btrfs, for one) is skipped. |
 | `storage.max_open_user_dbs` | int | 256 | restart | stable | MaxOpenUserDBs caps the per-user SQLite databases held open at once (default 256). Beyond it the least recently used database that is not in use is closed and reopened on next use. Each open database holds three file descriptors (db, -wal, -shm), and up to about seven while several requests use it at once (measured; docs/performance.md). |
-| `storage.max_open_search_indexes` | int | 128 | restart | stable | MaxOpenSearchIndexes caps the per-user search indexes held open at once (default 128). Beyond it the least recently used is closed and reopened on next use. A search index held about two descriptors in the measurement (docs/performance.md), so size RLIMIT_NOFILE for both caches. |
+| `storage.max_open_search_indexes` | int | 128 | restart | stable | MaxOpenSearchIndexes caps the per-user search indexes held open at once (default 128). Beyond it the least recently used is closed and reopened on next use. A search index holds two descriptors when small and about 22 at 5,000 messages (docs/performance.md), so size RLIMIT_NOFILE for both caches. |
 
 ## smtp
 

@@ -2322,3 +2322,30 @@ Asked about the tag, the operator reversed decision 21: both findings fixed firs
 ## 2026-12-21 — 62.4 TestDKIMVerification (test/integration) polls for the delivered message with a bounded deadline in place of a fixed 2 s sleep, using the helper other integration tests use if one exists — DONE
 
 - TestDKIMVerification polls INBOX and Junk for 20 s in place of a fixed 2 s sleep; verdict assertions unchanged; -count=10 green. Advisor MINOR; the other fixed delivery sleeps in test/integration are listed in PRD 8.2
+
+## 2026-12-22 — 63.6 Two small test and tooling fixes: TestNotificationForUnknownMessageIsSkipped waits for the IDLE diff before it delivers, and the load test report's blob growth figures are growth — DONE
+
+- The IDLE test fences on a flag change before the silent delivery; the report measures blob growth between GC passes, or says why it cannot.
+- PATTERN: [testing] fence IDLE catch-up with a flag change on an announced message: EXISTS alone leaves a duplicate diff pending
+
+## 2026-12-22 — 63.3 Declared character sets are trusted: move to enmime v2 and skip the guess when the part declares a character set its bytes fit — DONE
+
+- enmime v2.5.0; a text part whose bytes fit its declared set is not guessed, at most two parses. UTF-8 sent under any single-byte label is still repaired. Two follow-ups in PRD 8.2.
+- PATTERN: [parsing] enmime chooses to guess per parser, not per part: parse trusting labels, and graft only the misfit parts from a second, guessing parse
+- PATTERN: [testing] source-walking guard tests skip dot directories, as the go tool does: tools leave copies of the source there
+
+## 2026-12-22 — 63.4 The header backfill reads only the headers, and logs a cancelled pass as cancelled — DONE
+
+- headersFromBlob parses the header block only, with a parity test against the full parse; both backfills log a stopped pass as stopped. The rows this pass repairs come from rebuilds and full-queue catch-ups, which write headers_rev NULL; a load without them leaves none.
+- PATTERN: [ops] header-backfill logs nothing when no row was pending: check headers_rev in SQLite, do not wait for its log line
+
+## 2026-12-22 — 63.1 Baseline on v0.21.0 with realistic text: bulk load with --body-text words, a settled copy, one mail ramp with the settings of 2026-12-22, and one ramp that spreads mail over many small mailboxes — DONE
+
+- Four mailboxes: 186/186 probes, p50 delay 0.5 s, SMTP p95 246 ms. Spread over 1,499 mailboxes: about 11 delivered/s, 19,816 left, p50 delay 249 s; merging 77% of CPU, not index eviction. PRD 8.2.
+- PATTERN: [testing] ramp over many mailboxes as well as a few: the four-mailbox ramp hid a fourfold delivery limit
+
+## 2026-12-22 — 63.2 A small mailbox's search index is not rewritten for every batch: set the merge planner's FloorSegmentSize in userIndexConfig — DONE
+
+- FloorSegmentSize 20, chosen on the server: 100 was as slow as the default for 50-message mailboxes. 45 against 11 delivered/s at 50 offered. More segments, open files and prefix search time; docs/storage.md.
+- PATTERN: [performance] a merge floor does nothing for an index smaller than itself: test at the real mailbox size
+- PATTERN: [concurrency] take a new bleve batch after idx.Batch, not Reset: scorch may still read the old one

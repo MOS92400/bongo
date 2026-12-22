@@ -212,8 +212,9 @@ storage {
   # max_open_user_dbs = 256
 
   # Most per-user search indexes held open at once, with the same eviction
-  # rule. A search index holds about two descriptors of its own on top of the
-  # user databases above, so size RLIMIT_NOFILE for both caches
+  # rule. A search index holds two descriptors of its own when small and about
+  # 22 at 5,000 messages, on top of the user databases above, so size
+  # RLIMIT_NOFILE for both caches
   # (docs/performance.md has the figures). Watch
   # bongo_search_index_evictions_total. Range 1 to 4096. Restart required.
   # max_open_search_indexes = 128

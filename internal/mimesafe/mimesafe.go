@@ -5,7 +5,7 @@
 // Check measures both in a linear pre-scan and ReadEnvelope refuses to hand
 // over-limit messages to enmime, degrading them to a headers-only envelope.
 //
-// No code outside this package may call enmime.ReadEnvelope or enmime.ReadParts;
+// No code outside this package may call enmime's parse entry points;
 // TestNoDirectEnmimeParsing enforces that.
 package mimesafe
 
@@ -19,7 +19,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/jhillyerd/enmime"
+	"github.com/jhillyerd/enmime/v2"
 )
 
 const (
@@ -181,33 +181,29 @@ func partHeader(raw []byte, pos int, stack []level, preamble bool) (hdr []byte, 
 // ReadEnvelope parses raw with enmime after Check. A message over the limits is
 // not parsed: the returned envelope is built from the top-level header block
 // alone (headers, Subject, From and so on work; Text, HTML and attachments are
-// empty) and degraded is true. The error, if any, is enmime's.
+// empty) and degraded is true. The error, if any, is enmime's. Character sets
+// are chosen as charset.go describes.
 func ReadEnvelope(raw []byte) (env *enmime.Envelope, degraded bool, err error) {
 	depth, parts, cerr := Check(raw)
 	if cerr == nil {
-		env, err = enmime.ReadEnvelope(bytes.NewReader(raw))
+		env, _, err = parseFull(raw)
 		return env, false, err
 	}
 	logDegraded(depth, parts)
 
-	hdrEnd, _ := splitHeader(raw)
-	hdr := stripContentHeaders(raw[:hdrEnd])
-	hdr = append(hdr, "Content-Type: text/plain\r\n\r\n"...)
-	env, err = enmime.ReadEnvelope(bytes.NewReader(hdr))
+	env, err = ReadHeaderEnvelope(raw)
 	return env, true, err
 }
 
 // ReadHeaderEnvelope parses only the top-level header block of raw, for
 // callers that need headers and addresses but never the body, such as the IMAP
-// ENVELOPE. The body is not read, so no part is decoded and no charset is
-// guessed: in a load-test profile that guessing, run for every FETCH ENVELOPE,
-// was a quarter of the server's CPU. Text, HTML and attachments are empty.
+// ENVELOPE. The body is not read, so no part is decoded. Text, HTML and
+// attachments are empty.
 func ReadHeaderEnvelope(raw []byte) (*enmime.Envelope, error) {
 	hdrEnd, _ := splitHeader(raw)
 	hdr := stripContentHeaders(raw[:hdrEnd])
-	// A declared charset keeps enmime from guessing one for the empty body.
 	hdr = append(hdr, "Content-Type: text/plain; charset=utf-8\r\n\r\n"...)
-	return enmime.ReadEnvelope(bytes.NewReader(hdr))
+	return trustingParser.ReadEnvelope(bytes.NewReader(hdr))
 }
 
 // warnInterval is the minimum gap between Warn lines about degraded parses.
@@ -387,7 +383,10 @@ func isSpace(c byte) bool {
 // top-level body as multipart only for a multipart/* type (even with no
 // boundary, which yields an empty, match-everything boundary here), but
 // recurses into a nested part whenever its Content-Type carries a boundary
-// parameter, whatever the media type says.
+// parameter, whatever the media type says, except text/plain and text/html,
+// which it decodes as text. Those two are still counted here: telling them apart
+// would mean reading the media type exactly as enmime does, and over-counting is
+// safe.
 func multipartBoundary(block []byte, top bool) ([][]byte, error) {
 	var cands [][]byte
 	add := func(v string) {

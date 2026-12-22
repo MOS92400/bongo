@@ -31,19 +31,23 @@ bongo_raft_apply_seconds_count 9
 bongo_raft_fsm_apply_seconds_bucket{le="+Inf"} 7
 bongo_raft_fsm_apply_seconds_sum 0.1
 bongo_raft_fsm_apply_seconds_count 7
+# TYPE bongo_blob_gc_pass_seconds histogram
+bongo_blob_gc_pass_seconds_bucket{le="+Inf"} 2
+bongo_blob_gc_pass_seconds_sum 3
+bongo_blob_gc_pass_seconds_count 2
 `
 	var rec sampleRecord
 	if err := parseScrape([]byte(body), &rec); err != nil {
 		t.Fatal(err)
 	}
-	if *rec.QueueDepth != 3 || *rec.SearchBacklog != 17 || *rec.RaftApplyCount != 9 || *rec.FSMApplyCount != 7 {
+	if *rec.QueueDepth != 3 || *rec.SearchBacklog != 17 || *rec.RaftApplyCount != 9 || *rec.FSMApplyCount != 7 || *rec.BlobGCPasses != 2 {
 		t.Errorf("%+v", rec)
 	}
 	var none sampleRecord
 	if err := parseScrape([]byte("# TYPE process_open_fds gauge\nprocess_open_fds 5\n"), &none); err != nil {
 		t.Fatal(err)
 	}
-	if none.QueueDepth != nil || none.RaftApplyCount != nil {
+	if none.QueueDepth != nil || none.RaftApplyCount != nil || none.BlobGCPasses != nil {
 		t.Errorf("a series the server did not expose must stay absent: %+v", none)
 	}
 }
