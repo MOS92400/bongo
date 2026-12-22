@@ -1175,18 +1175,40 @@ Not planned:
   for the same cost in IMAP `ENVELOPE` and reads only the top-level headers,
   with a test that both give the same Cc and List-Id. Also, `RunPass` logs
   "pass complete" when a shutdown cancelled the pass; it should say so.
-- (60.7 load test, 2026-12-22; release scope 1.0 proposed) Delivery is slow for
-  the first messages after a bulk load, cause not known. In both ramps the
-  server delivered about 22 messages per second at about 62 ms of CPU each,
-  below the 25 per second offered, and then sped up within about a minute to
-  about 50 per second at about 23 ms. Heap allocations fell from about 115,000
-  objects per message to about 10,000. The header backfill is not the cause:
-  the second ramp ran without it and shows the same. The change came after
-  about 10,500 messages in both runs, which is about 7 for each of the 1,500
-  users, so work per mailbox after the load (for example Bleve merging the
-  loaded segments) is a candidate. It is not proven: the time since the server
-  start was also about the same, 10 to 11 minutes. Next step: a CPU and an
-  allocation profile in the slow phase and in the fast one.
+- (60.7 load test, 2026-12-22; release scope 1.0 proposed) Delivery to a mailbox
+  with fewer than about 2,000 to 3,000 messages rewrites its whole search index
+  for every batch. Bleve's merge planner counts any segment below
+  `FloorSegmentSize` (2,000 documents, scorch's default, which
+  `userIndexConfig` keeps) as 2,000, so a smaller index is allowed one segment
+  and each new batch is merged with all of it.
+  Seen in three mail ramps on v0.21.0 (cx23, 2 shared vCPU): about 22 messages
+  per second delivered at about 62 ms of CPU each, below the 25 offered, then
+  about 50 per second at about 23 ms. A profiled third ramp gave segment merging
+  about 66% of CPU and 97% of allocated objects in the slow phase, and 10 to 15%
+  of CPU after it. The ramp delivers to four mailboxes, and the change came at
+  about 2,500 messages in each. It did not move with five more idle minutes
+  before the ramp, so it is not a timed job. Scorch's own planner, run on a
+  growing index, re-merges most of it on every batch up to 2,000 documents, on
+  about half of them to 2,500 and almost never after 3,000.
+  This is not limited to a bulk load: it applies to every small mailbox. How
+  much it costs with real mail is not known; the test text is random words, so
+  its indexes are far larger than real ones (about 5 MB for 50 messages).
+  Candidate fix, not tried on the server: a lower `FloorSegmentSize`. In the
+  planner alone, 100 instead of 2,000 cut the documents rewritten per document
+  added from about 350 to about 6 at 2,000 documents (batches of five), for up
+  to about 12 segments instead of one or two. Measure disk, open files and
+  search time as well. The earlier merge-plan measurements (docs/storage.md,
+  `search_pending.go`) did not vary the floor.
+- (60.7 load test, 2026-12-22; release scope 1.0 proposed) Character set
+  guessing takes about half of the server's CPU in normal delivery (47 to 53% of
+  the profiles at 25 and 50 messages per second, 8 KB plain text). enmime
+  guesses for every text part, also when the part declares its character set,
+  and its `DisableCharacterDetection` option only ignores the result: the
+  guessing still runs. Delivery parses each message four times (built-in
+  antispam, rules, deliver, search content). Candidates: parse once and share
+  the envelope between the stages, or skip the guess when a valid character set
+  is declared, which needs a change in enmime. The header backfill item above
+  has the same cost.
 - (60.7 load test, 2026-12-22; test tooling) The load test report's "Blobs
   grown" and "Blob bytes grown" are not growth. The server sets both gauges
   only at its first blob GC pass, 15 minutes after the start, so the report
