@@ -394,6 +394,10 @@ func FuzzCheck(f *testing.F) {
 	f.Add(testutil.DeepUnclosedMultipart(5))
 	f.Add(closedNested(4))
 	f.Add([]byte("Content-Type: multipart/mixed; boundary=b\n\n--b\n\n--b--"))
+	for _, hide := range hiddenMessages {
+		f.Add([]byte(hide(unclosed(4))))
+		f.Add([]byte(hide(unclosed(MaxDepth + 1))))
+	}
 	f.Fuzz(func(t *testing.T, raw []byte) {
 		d, p, err := Check(raw)
 		if err != nil {
@@ -402,16 +406,14 @@ func FuzzCheck(f *testing.F) {
 		if d > MaxDepth || p > MaxParts {
 			t.Fatalf("Check accepted depth=%d parts=%d", d, p)
 		}
-		if d > 8 || p > 50 || len(raw) > 1<<16 {
-			return // keep enmime's own cost out of the fuzz loop
-		}
-		env, err := enmime.ReadEnvelope(bytes.NewReader(raw))
-		if err != nil || env.Root == nil {
+		// Check may under-count a contrived header; what enmime builds may not
+		// pass the limits however Check read it.
+		root, err := readParts(raw)
+		if err != nil {
 			return
 		}
-		wd, wp := enmimeShape(env.Root)
-		if d < wd || p < wp {
-			t.Fatalf("under-count: Check %d/%d, enmime %d/%d", d, p, wd, wp)
+		if wd, wp := enmimeShape(root); wd > MaxDepth || wp > MaxParts {
+			t.Fatalf("enmime built %d/%d past the limits, Check %d/%d", wd, wp, d, p)
 		}
 	})
 }

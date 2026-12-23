@@ -12,6 +12,7 @@ package mimesafe
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"strings"
 	"unicode/utf8"
@@ -22,27 +23,34 @@ import (
 	"golang.org/x/text/encoding/htmlindex"
 )
 
-// The two parsers. Neither is written after this, and their methods take the
-// Parser by value, so they are safe to share.
-var (
-	trustingParser = enmime.NewParser(enmime.DisableCharacterDetection(true))
-	guessingParser = enmime.NewParser()
-)
+// trustLabels makes enmime decode a part with the character set it declares.
+var trustLabels = enmime.DisableCharacterDetection(true)
 
-// parseFull parses a message that has passed Check. It parses at most twice,
-// whatever the message holds; reparsed reports the second parse.
+// trustingParser reads header blocks and builds envelopes from parsed parts. It
+// is not written after this and its methods take the Parser by value, so it is
+// safe to share. It must not parse a body: only readParts applies the limits.
+var trustingParser = enmime.NewParser(trustLabels, enmime.SetCustomParseMediaType(parseBoundedMediaType))
+
+// parseFull parses a message, at most twice whatever it holds; reparsed reports
+// the second parse. An error that wraps ErrTooComplex means it is over a limit.
 func parseFull(raw []byte) (env *enmime.Envelope, reparsed bool, err error) {
-	root, err := trustingParser.ReadParts(bytes.NewReader(raw))
+	root, err := readParts(raw, trustLabels)
+	if errors.Is(err, ErrTooComplex) {
+		return nil, false, err
+	}
 	if err != nil {
 		// Some decoding errors are fatal to the whole parse (bad utf-7 is one)
 		// and a confident guess gets past them.
-		env, err = guessingParser.ReadEnvelope(bytes.NewReader(raw))
+		if root, err = readParts(raw); err != nil {
+			return nil, true, err
+		}
+		env, err = buildEnvelope(root)
 		return env, true, err
 	}
 	if marked := misfitParts(root, nil); len(marked) > 0 {
 		reparsed = true
 		// Should the guessing parse fail, the trusted tree still stands.
-		if other, gerr := guessingParser.ReadParts(bytes.NewReader(raw)); gerr == nil {
+		if other, gerr := readParts(raw); gerr == nil {
 			if sameShape(root, other) {
 				graft(root, other, marked)
 			} else {
@@ -51,18 +59,24 @@ func parseFull(raw []byte) (env *enmime.Envelope, reparsed bool, err error) {
 		}
 	}
 	// Text and HTML are copied out of the parts here, so parts are replaced first.
-	env, err = trustingParser.EnvelopeFromPart(root)
+	env, err = buildEnvelope(root)
+	return env, reparsed, err
+}
+
+// buildEnvelope collects the text, HTML and attachments of parsed parts.
+func buildEnvelope(root *enmime.Part) (*enmime.Envelope, error) {
+	env, err := trustingParser.EnvelopeFromPart(root)
 	if err != nil {
-		return nil, reparsed, fmt.Errorf("mimesafe: build envelope: %w", err)
+		return nil, fmt.Errorf("mimesafe: build envelope: %w", err)
 	}
 	if err := env.GatherNestedErrors(); err != nil {
-		return nil, reparsed, fmt.Errorf("mimesafe: gather part errors: %w", err)
+		return nil, fmt.Errorf("mimesafe: gather part errors: %w", err)
 	}
-	return env, reparsed, nil
+	return env, nil
 }
 
 // misfitParts adds to marked every part under and including p whose declared
-// character set does not fit its bytes. Check has bounded the depth.
+// character set does not fit its bytes. readParts has bounded the depth.
 func misfitParts(p *enmime.Part, marked map[*enmime.Part]bool) map[*enmime.Part]bool {
 	if misfit(p) {
 		if marked == nil {

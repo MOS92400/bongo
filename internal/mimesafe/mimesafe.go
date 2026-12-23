@@ -1,9 +1,9 @@
 // Package mimesafe is the single choke point for parsing untrusted mail with
-// enmime. enmime has no depth, part-count or context option: unclosed nested
-// multipart boundaries double its parse time per level (depth 22 takes about a
-// second on a 1.3KB message) and a flat multipart with N parts costs O(N^2).
-// Check measures both in a linear pre-scan and ReadEnvelope refuses to hand
-// over-limit messages to enmime, degrading them to a headers-only envelope.
+// enmime. enmime has no depth or context option: unclosed nested multipart
+// boundaries double its parse time per level (depth 22 takes about a second on a
+// 1.3KB message). Check turns most over-limit messages away in a linear pre-scan,
+// limits.go enforces the limits inside enmime's own parse, and ReadEnvelope
+// degrades a message refused by either to a headers-only envelope.
 //
 // No code outside this package may call enmime's parse entry points;
 // TestNoDirectEnmimeParsing enforces that.
@@ -40,8 +40,8 @@ const (
 // parameters; a fuzzer found a form feed accepted between "boundary" and "=".
 const blank = " \t\f\v"
 
-// ErrTooComplex is returned (wrapped, with the measured counts) when a message
-// exceeds MaxDepth or MaxParts.
+// ErrTooComplex is returned (wrapped, with the limit and never any message text)
+// when a message exceeds MaxDepth, MaxParts or a limit on its header values.
 var ErrTooComplex = errors.New("mime structure too complex")
 
 // Check scans raw for multipart structure without parsing it. It returns the
@@ -50,8 +50,9 @@ var ErrTooComplex = errors.New("mime structure too complex")
 // enmime: only parts whose own Content-Type is multipart with a boundary are
 // descended into, and message/rfc822 bodies are not.
 //
-// The counts are an upper bound on what enmime builds; over-counting is safe,
-// under-counting would reintroduce the problem.
+// The counts are an estimate that errs upwards. enmime repairs and decodes headers
+// in more ways than a scan can follow, so a message can be built that is
+// under-counted here; readParts holds it to the same limits.
 func Check(raw []byte) (depth, parts int, err error) {
 	hdrEnd, bodyStart := splitHeader(raw)
 	var stack []level // active boundaries, innermost last
@@ -182,18 +183,21 @@ func partHeader(raw []byte, pos int, stack []level, preamble bool) (hdr []byte, 
 	return raw[start:pos], pos
 }
 
-// ReadEnvelope parses raw with enmime after Check. A message over the limits is
-// not parsed: the returned envelope is built from the top-level header block
+// ReadEnvelope parses raw with enmime under the limits. A message over them is
+// refused: the returned envelope is built from the top-level header block
 // alone (headers, Subject, From and so on work; Text, HTML and attachments are
 // empty) and degraded is true. The error, if any, is enmime's. Character sets
 // are chosen as charset.go describes.
 func ReadEnvelope(raw []byte) (env *enmime.Envelope, degraded bool, err error) {
-	depth, parts, cerr := Check(raw)
-	if cerr == nil {
+	_, _, refused := Check(raw)
+	if refused == nil {
 		env, _, err = parseFull(raw)
-		return env, false, err
+		if !errors.Is(err, ErrTooComplex) {
+			return env, false, err
+		}
+		refused = err
 	}
-	logDegraded(depth, parts)
+	logDegraded(refused)
 
 	env, err = ReadHeaderEnvelope(raw)
 	return env, true, err
@@ -215,7 +219,7 @@ const warnInterval = time.Minute
 
 // degradedLog rate-limits the degraded-parse log. One stored hostile message is
 // re-parsed on every view, FETCH, index and rescan, so a line per parse would
-// let a sender inflate log volume at will. Only counts are logged, never content.
+// let a sender inflate log volume at will. The reason holds only counts, never content.
 var degradedLog = struct {
 	sync.Mutex
 	now        func() time.Time // replaced in tests
@@ -225,7 +229,7 @@ var degradedLog = struct {
 
 // logDegraded logs at Warn at most once per warnInterval, reporting how many
 // occurrences were suppressed since the last Warn, and at Debug otherwise.
-func logDegraded(depth, parts int) {
+func logDegraded(reason error) {
 	degradedLog.Lock()
 	now := degradedLog.now()
 	warn := degradedLog.last.IsZero() || now.Sub(degradedLog.last) >= warnInterval
@@ -240,12 +244,11 @@ func logDegraded(depth, parts int) {
 
 	if warn {
 		slog.Warn("mimesafe: message exceeds MIME limits, parsing headers only",
-			"depth", depth, "parts", parts, "max_depth", MaxDepth, "max_parts", MaxParts,
-			"suppressed_since_last", suppressed)
+			"reason", reason, "suppressed_since_last", suppressed)
 		return
 	}
 	slog.Debug("mimesafe: message exceeds MIME limits, parsing headers only",
-		"depth", depth, "parts", parts)
+		"reason", reason)
 }
 
 // splitHeader returns the end of the top-level header block and the offset at
