@@ -108,12 +108,12 @@ func TestFoldersNamedLikeViewsReachableThroughAgent(t *testing.T) {
 		if code != http.StatusOK || !strings.Contains(body, "mail-view") {
 			t.Fatalf("GET %s = %d, want the list page", path, code)
 		}
-		if strings.Contains(body, "spamScan(") {
+		if strings.Contains(body, `x-data="spamScan"`) {
 			t.Errorf("GET %s renders a spam scan", path)
 		}
 	}
 	for path, want := range map[string]string{"/mail/INBOX": "INBOX", "/mail/view": "view"} {
-		if _, body := get(path); !strings.Contains(body, "spamScan(&#39;"+want+"&#39;)") {
+		if _, body := get(path); !strings.Contains(body, `x-data="spamScan" data-mailbox="`+want+`"`) {
 			t.Errorf("GET %s lacks the spam scan of %s", path, want)
 		}
 	}

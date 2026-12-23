@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"errors"
 	"fmt"
 	"net/http/httptest"
 	"sort"
@@ -765,5 +766,49 @@ func TestAnswerBookingHandledOnlyOnAnOutcome(t *testing.T) {
 	}
 	if !e.h.AnswerBooking(resID, aliceAdr, []byte(bookOpts{method: "CANCEL"}.ics()), "CANCEL") {
 		t.Error("an applied CANCEL was not handled")
+	}
+}
+
+// A booking the resource holds whose series the expander refuses is listed at
+// its first occurrence only, so a request cannot be checked against the rest
+// of it. Nothing is booked beside it: the other answer is a double booking.
+func TestAnswerBookingDeclinesBesideASeriesOverTheLimits(t *testing.T) {
+	// Every hour since 2000: past the slots one walk takes, and on the
+	// requested hour of 2030-05-06.
+	start := time.Date(2000, 1, 1, 9, 0, 0, 0, time.UTC).Unix()
+	slot := time.Date(2030, 5, 6, 9, 0, 0, 0, time.UTC).Unix()
+	tests := []struct {
+		name, status string
+		wantAnswer   string
+		wantEvents   int
+	}{
+		{name: "a held series declines", wantAnswer: "[DECLINED]", wantEvents: 1},
+		{name: "a cancelled series does not hold", status: "CANCELLED", wantAnswer: "[ACCEPTED]", wantEvents: 2},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newResourceEnv(t)
+			cal, err := e.q.calendars.EnsureDefault(resID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			held := &bongov1.Event{
+				Guid: "hourly", CalendarId: cal, Title: "x", StartTime: start, EndTime: start + 3600,
+				Rrule: "FREQ=HOURLY", Status: tc.status,
+			}
+			if _, err := store.ExpandRecurrence(held, slot, slot+3600); !errors.Is(err, store.ErrRecurrenceLimit) {
+				t.Fatalf("the stored series expands (%v); the test proves nothing", err)
+			}
+			if _, err := e.events.Create(resID, held); err != nil {
+				t.Fatal(err)
+			}
+			e.book(resID, aliceAdr, bookOpts{})
+			if got := fmt.Sprint(e.answers(t)); got != tc.wantAnswer {
+				t.Errorf("answers = %s, want %s", got, tc.wantAnswer)
+			}
+			if got := e.count(t); got != tc.wantEvents {
+				t.Errorf("%d events in the resource's calendar, want %d", got, tc.wantEvents)
+			}
+		})
 	}
 }

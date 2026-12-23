@@ -13,6 +13,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -106,6 +107,9 @@ func TestReadEnvelopeLegitimateMailUnchanged(t *testing.T) {
 		{"depth at cap, closed", closedNested(MaxDepth)},
 		{"parts at cap", testutil.FlatMultipart(MaxParts)},
 		{"plain text", []byte("From: a@example.com\r\nSubject: x\r\n\r\nbody\r\n")},
+		// Longer than the 70 characters of RFC 2046, but well within maxBoundaryLen.
+		{"boundary longer than RFC 2046 allows", []byte(strings.NewReplacer(
+			`"alt"`, `"`+strings.Repeat("alt", 80)+`"`, "--alt", "--"+strings.Repeat("alt", 80)).Replace(forwardedMessage))},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -191,6 +195,144 @@ func TestCheckLinearOnHugeBody(t *testing.T) {
 	}
 }
 
+// TestCheckBoundaryReadingLimits pins the two limits on the boundary readings
+// of one header block (how many, and how long) in each place a block is read:
+// the top-level header, a part's header and a level's preamble.
+func TestCheckBoundaryReadingLimits(t *testing.T) {
+	// readings returns n distinct boundary= tokens.
+	readings := func(n int) string {
+		var b strings.Builder
+		for i := range n {
+			fmt.Fprintf(&b, " boundary=r%d", i)
+		}
+		return b.String()
+	}
+	// twoParts is a body of two parts delimited by boundary.
+	twoParts := func(boundary string) string {
+		return "\r\n--" + boundary + "\r\n\r\nx\r\n--" + boundary + "\r\n\r\ny\r\n--" + boundary + "--\r\n"
+	}
+	const top = "Content-Type: multipart/mixed; boundary=o\r\n"
+	atCap := strings.Repeat("L", maxBoundaryLen)
+	overCap := atCap + "L"
+	const (
+		within    = iota
+		overCheck // refused by Check
+		overParse // passed over by Check, refused once enmime reads it
+	)
+	tests := []struct {
+		name string
+		raw  string
+		want int
+	}{
+		// "o" is a reading too, so this header holds maxBoundaryCandidates of them.
+		{"readings at the cap", top + "X:" + readings(maxBoundaryCandidates-1) + "\r\n" + twoParts("o"), within},
+		{"readings over the cap", top + "X:" + readings(maxBoundaryCandidates) + "\r\n" + twoParts("o"), overCheck},
+		{"one reading repeated", top + "X:" + strings.Repeat(" boundary=o", 5000) + "\r\n" + twoParts("o"), within},
+		{"length at the cap", "Content-Type: multipart/mixed; boundary=" + atCap + "\r\n" + twoParts(atCap), within},
+		{"length over the cap", "Content-Type: multipart/mixed; boundary=" + overCap + "\r\n" + twoParts(overCap), overParse},
+		{"quoted length over the cap", "Content-Type: multipart/mixed; boundary=\"" + overCap + "\"\r\n" + twoParts(overCap), overParse},
+		{"unterminated quote over the cap", "Content-Type: multipart/mixed; boundary=\"" + overCap + "\r\n" + twoParts(overCap), overParse},
+		// Check reads up to the first space, enmime the whole value.
+		{"long quoted value with a short reading", "Content-Type: multipart/mixed; boundary=\"o " + overCap + overCap + "\"\r\n" + twoParts("o"), overParse},
+		{"length at the cap outside Content-Type", top + "X: boundary=" + atCap + "\r\n" + twoParts("o"), within},
+		{"length over the cap outside Content-Type", top + "X: boundary=" + overCap + "\r\n" + twoParts("o"), within},
+		// Tokens with no separator between them: each reading runs to the end of the line.
+		{"tokens without separators, long line", top + "X: " + strings.Repeat("boundary=", 200) + "z\r\n" + twoParts("o"), overCheck},
+		{"tokens without separators, short line", top + "X: " + strings.Repeat("boundary=", maxBoundaryCandidates) + "z\r\n" + twoParts("o"), overCheck},
+		{"part header readings over the cap", top + "\r\n--o\r\nContent-Type: multipart/mixed;" + readings(maxBoundaryCandidates+1) + "\r\n\r\nx\r\n--o--\r\n", overCheck},
+		{"part header length over the cap", top + "\r\n--o\r\nContent-Type: multipart/mixed; boundary=" + overCap + "\r\n" + twoParts(overCap) + "--o--\r\n", overParse},
+		// A level's text before its first delimiter.
+		{"preamble readings over the cap", top + "\r\n\r\nContent-Type: multipart/mixed;" + readings(maxBoundaryCandidates+1) + "\r\n" + twoParts("r0"), overCheck},
+		{"preamble length over the cap", top + "\r\n\r\nContent-Type: multipart/mixed; boundary=" + overCap + "\r\n" + twoParts(overCap), within},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			depth, parts, err := Check([]byte(tt.raw))
+			if got := errors.Is(err, ErrTooComplex); got != (tt.want == overCheck) {
+				t.Fatalf("Check err = %v", err)
+			}
+			_, degraded, rerr := ReadEnvelope([]byte(tt.raw))
+			if rerr != nil || degraded != (tt.want != within) {
+				t.Fatalf("ReadEnvelope: degraded = %v, err = %v", degraded, rerr)
+			}
+			if tt.want != within || strings.Contains(tt.name, "preamble") {
+				return
+			}
+			// Both parts are counted, so the reading at the limit is really matched.
+			if depth != 1 || parts != 2 {
+				t.Errorf("depth, parts = %d, %d; want 1, 2", depth, parts)
+			}
+		})
+	}
+}
+
+// TestCheckLinearOnBoundaryTokens feeds Check 2MB header blocks made of
+// boundary= tokens. The readings used to be collected, and compared with each
+// other, before any limit applied, which took time quadratic in the block.
+func TestCheckLinearOnBoundaryTokens(t *testing.T) {
+	const size = 2 << 20
+	var distinct strings.Builder
+	for i := 0; distinct.Len() < size; i++ {
+		fmt.Fprintf(&distinct, "X: boundary=d%07d boundary=e%07d\r\n", i, i)
+	}
+	tests := []struct {
+		name    string
+		header  string
+		wantErr bool
+	}{
+		{"distinct readings", distinct.String(), true},
+		// Within the limits, so the whole block is read: the white space that ends
+		// it must not be walked again for every token.
+		{"one reading repeated before trailing white space",
+			"X:" + strings.Repeat(" boundary=o", size/2/len(" boundary=o")) + "\r\n" + strings.Repeat(" \r\n", size/2/len(" \r\n")), false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			raw := []byte("Content-Type: multipart/mixed; boundary=o\r\n" + tt.header + "\r\n--o\r\n\r\nx\r\n--o--\r\n")
+			start := time.Now()
+			_, _, err := Check(raw)
+			elapsed := time.Since(start)
+			if errors.Is(err, ErrTooComplex) != tt.wantErr {
+				t.Fatalf("Check err = %v, want ErrTooComplex = %v", err, tt.wantErr)
+			}
+			if elapsed > 20*time.Second {
+				t.Errorf("Check took %v on a %dMB header, want linear time", elapsed, len(raw)>>20)
+			}
+		})
+	}
+}
+
+// TestCheckBoundaryReadingsNotCopiedWithoutBound covers tokens written with no
+// separator between them, where each reading is the rest of its line. Every one
+// used to be copied, so a header retained many times its own size.
+func TestCheckBoundaryReadingsNotCopiedWithoutBound(t *testing.T) {
+	const size = 64 << 10
+	var lines strings.Builder
+	for i := 0; lines.Len() < size; i++ {
+		fmt.Fprintf(&lines, "X: %s%d\r\n", strings.Repeat("boundary=", 100), i)
+	}
+	headers := map[string]string{
+		"one long line":              "X: " + strings.Repeat("boundary=", size/len("boundary=")) + "\r\n",
+		"lines with a unique ending": lines.String(),
+	}
+	for name, header := range headers {
+		t.Run(name, func(t *testing.T) {
+			raw := []byte("Content-Type: multipart/mixed; boundary=o\r\n" + header + "\r\n--o\r\n\r\nx\r\n--o--\r\n")
+			var before, after runtime.MemStats
+			runtime.GC()
+			runtime.ReadMemStats(&before)
+			_, _, err := Check(raw)
+			runtime.ReadMemStats(&after)
+			if !errors.Is(err, ErrTooComplex) {
+				t.Fatalf("Check err = %v, want ErrTooComplex", err)
+			}
+			if got := after.TotalAlloc - before.TotalAlloc; got > uint64(4*len(raw)) {
+				t.Errorf("Check allocated %d bytes for a %d byte message, want at most 4 times its size", got, len(raw))
+			}
+		})
+	}
+}
+
 // enmimeShape returns the multipart nesting depth and descendant count of the
 // tree enmime built.
 func enmimeShape(p *enmime.Part) (depth, parts int) {
@@ -257,6 +399,10 @@ func FuzzCheck(f *testing.F) {
 	f.Add(testutil.DeepUnclosedMultipart(5))
 	f.Add(closedNested(4))
 	f.Add([]byte("Content-Type: multipart/mixed; boundary=b\n\n--b\n\n--b--"))
+	for _, hide := range hiddenMessages {
+		f.Add([]byte(hide(unclosed(4))))
+		f.Add([]byte(hide(unclosed(MaxDepth + 1))))
+	}
 	f.Fuzz(func(t *testing.T, raw []byte) {
 		d, p, err := Check(raw)
 		if err != nil {
@@ -265,16 +411,14 @@ func FuzzCheck(f *testing.F) {
 		if d > MaxDepth || p > MaxParts {
 			t.Fatalf("Check accepted depth=%d parts=%d", d, p)
 		}
-		if d > 8 || p > 50 || len(raw) > 1<<16 {
-			return // keep enmime's own cost out of the fuzz loop
-		}
-		env, err := enmime.ReadEnvelope(bytes.NewReader(raw))
-		if err != nil || env.Root == nil {
+		// Check may under-count a contrived header; what enmime builds may not
+		// pass the limits however Check read it.
+		root, err := readParts(raw)
+		if err != nil {
 			return
 		}
-		wd, wp := enmimeShape(env.Root)
-		if d < wd || p < wp {
-			t.Fatalf("under-count: Check %d/%d, enmime %d/%d", d, p, wd, wp)
+		if wd, wp := enmimeShape(root); wd > MaxDepth || wp > MaxParts {
+			t.Fatalf("enmime built %d/%d past the limits, Check %d/%d", wd, wp, d, p)
 		}
 	})
 }

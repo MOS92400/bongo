@@ -122,10 +122,13 @@ templ MailboxContent(mailbox string, view *store.HeaderView, counts ListCounts, 
 			</span>
 			<button class="tool-btn" hx-get={ listBase(mailbox, listURL) } hx-target="#main-content">@Icon("refresh", "")<span>{ t(ctx, "mail.refresh") }</span></button>
 			// A header view spans folders and its key is a URL, not a mailbox, so
-			// there is nothing to scan.
+			// there is nothing to scan. The component reads the mailbox from
+			// data-mailbox: a name comes from the URL and must never be written
+			// into an Alpine expression, where a quote in it would be evaluated.
 			if view == nil {
 				<div
-					x-data={ fmt.Sprintf("spamScan('%s')", mailbox) }
+					x-data="spamScan"
+					data-mailbox={ mailbox }
 					class="u-inline-flex u-items-center u-gap-05"
 				>
 					<button
@@ -198,19 +201,24 @@ templ MailboxContent(mailbox string, view *store.HeaderView, counts ListCounts, 
 // BulkToolbar is the bulk bar of a message list. mailbox is the list key the
 // client posts and reloads by. moveTargets are the folders a Move control
 // offers; with none, as in a folder or a header view, there is no Move control.
+//
+// The handlers take the list key from data-mailbox on the list root
+// ($root, the messageList element), which carries the same value. The key is
+// a folder name or comes from the URL, so it is never written into an Alpine
+// expression: a quote in it would end the string and the rest would run.
 templ BulkToolbar(mailbox string, moveTargets []string) {
 	<div class="bulk-toolbar" x-bind:hidden="count === 0" x-cloak="" aria-live="polite">
 		<span x-text="selectedLabel()"></span>
 		<button type="button" class="tool-btn" x-on:click="selectAll()">{ t(ctx, "mail.selectAll") }</button>
 		<button type="button" class="tool-btn" x-on:click="deselectAll()">{ t(ctx, "mail.deselect") }</button>
-		<button type="button" class="tool-btn" x-on:click={ "bulkAction('" + mailbox + "', 'mark-read')" }>{ t(ctx, "mail.markRead") }</button>
-		<button type="button" class="tool-btn" x-on:click={ "bulkAction('" + mailbox + "', 'mark-unread')" }>{ t(ctx, "mail.markUnread") }</button>
-		<button type="button" class="tool-btn" x-on:click={ "bulkAction('" + mailbox + "', 'flag')" }>{ t(ctx, "mail.flag") }</button>
-		<button type="button" class="tool-btn" x-on:click={ "bulkAction('" + mailbox + "', 'unflag')" }>{ t(ctx, "mail.unflag") }</button>
+		<button type="button" class="tool-btn" x-on:click="bulkAction($root.dataset.mailbox, 'mark-read')">{ t(ctx, "mail.markRead") }</button>
+		<button type="button" class="tool-btn" x-on:click="bulkAction($root.dataset.mailbox, 'mark-unread')">{ t(ctx, "mail.markUnread") }</button>
+		<button type="button" class="tool-btn" x-on:click="bulkAction($root.dataset.mailbox, 'flag')">{ t(ctx, "mail.flag") }</button>
+		<button type="button" class="tool-btn" x-on:click="bulkAction($root.dataset.mailbox, 'unflag')">{ t(ctx, "mail.unflag") }</button>
 		if mailbox == "Junk" {
-			<button type="button" class="tool-btn" x-on:click={ "bulkAction('" + mailbox + "', 'not-spam')" }>{ t(ctx, "mail.notSpam") }</button>
+			<button type="button" class="tool-btn" x-on:click="bulkAction($root.dataset.mailbox, 'not-spam')">{ t(ctx, "mail.notSpam") }</button>
 		} else {
-			<button type="button" class="tool-btn" x-on:click={ "bulkAction('" + mailbox + "', 'spam')" }>{ t(ctx, "mail.markAsSpam") }</button>
+			<button type="button" class="tool-btn" x-on:click="bulkAction($root.dataset.mailbox, 'spam')">{ t(ctx, "mail.markAsSpam") }</button>
 		}
 		<div class="bulk-tag-dropdown u-relative u-inline-block" x-on:click.away="dismissBulkTag()">
 		<button type="button" class="tool-btn" x-bind:hidden="allResults" x-on:click="toggleBulkTag($event)" aria-haspopup="true" x-bind:aria-expanded="bulkTagOpen">{ t(ctx, "tag.applyMenu") }</button>
@@ -228,19 +236,19 @@ templ BulkToolbar(mailbox string, moveTargets []string) {
 				x-model="bulkTagInput"
 				placeholder={ t(ctx, "tag.namePlaceholder") }
 				aria-label={ t(ctx, "tag.namePlaceholder") }
-				x-on:keydown.enter.prevent={ "bulkTagSubmit('" + mailbox + "', 'add')" }
+				x-on:keydown.enter.prevent="bulkTagSubmit($root.dataset.mailbox, 'add')"
 			/>
 			<div class="bulk-tag-actions">
 				<button
 					type="button"
 					class="tool-btn"
-					x-on:click={ "bulkTagSubmit('" + mailbox + "', 'add')" }
+					x-on:click="bulkTagSubmit($root.dataset.mailbox, 'add')"
 					x-bind:disabled="bulkTagEmpty()"
 				>{ t(ctx, "action.add") }</button>
 				<button
 					type="button"
 					class="tool-btn"
-					x-on:click={ "bulkTagSubmit('" + mailbox + "', 'remove')" }
+					x-on:click="bulkTagSubmit($root.dataset.mailbox, 'remove')"
 					x-bind:disabled="bulkTagEmpty()"
 				>{ t(ctx, "action.remove") }</button>
 			</div>
@@ -250,7 +258,7 @@ templ BulkToolbar(mailbox string, moveTargets []string) {
 		<select
 			class="move-select"
 			x-model="bulkMoveTo"
-			x-on:change={ "bulkMove('" + mailbox + "')" }
+			x-on:change="bulkMove($root.dataset.mailbox)"
 			aria-label={ t(ctx, "mail.moveToFolder") }
 		>
 			<option value="">{ t(ctx, "mail.moveTo") }</option>
@@ -260,11 +268,11 @@ templ BulkToolbar(mailbox string, moveTargets []string) {
 		</select>
 	}
 	if mailbox == "Archive" {
-		<button type="button" class="tool-btn" x-on:click={ "bulkAction('" + mailbox + "', 'unarchive')" }>{ t(ctx, "mail.unarchive") }</button>
+		<button type="button" class="tool-btn" x-on:click="bulkAction($root.dataset.mailbox, 'unarchive')">{ t(ctx, "mail.unarchive") }</button>
 	} else {
-		<button type="button" class="tool-btn" x-on:click={ "bulkAction('" + mailbox + "', 'archive')" }>{ t(ctx, "mail.archive") }</button>
+		<button type="button" class="tool-btn" x-on:click="bulkAction($root.dataset.mailbox, 'archive')">{ t(ctx, "mail.archive") }</button>
 	}
-	<button type="button" class="tool-btn danger" x-on:click={ "bulkAction('" + mailbox + "', 'delete')" }>{ t(ctx, "mail.delete") }</button>
+	<button type="button" class="tool-btn danger" x-on:click="bulkAction($root.dataset.mailbox, 'delete')">{ t(ctx, "mail.delete") }</button>
 	</div>
 }
 
@@ -284,6 +292,8 @@ func rowRealMailbox(msg MessageSummary, listMailbox string) string {
 }
 
 // MessageRows renders the flex-based rows for a list of messages (used by both full page and partial responses).
+// The row handlers take the list key from data-mailbox on the list root, as
+// BulkToolbar does; only the numeric UID is written into an expression.
 templ MessageRows(messages []MessageSummary, mailbox string, view *store.HeaderView) {
 	for _, msg := range messages {
 		<div
@@ -296,10 +306,10 @@ templ MessageRows(messages []MessageSummary, mailbox string, view *store.HeaderV
 			if rowSelKey(msg, mailbox, view) != "" {
 				data-sel-key={ rowSelKey(msg, mailbox, view) }
 			}
-			x-on:contextmenu={ fmt.Sprintf("openContextMenu($event, %d, '%s')", msg.UID, mailbox) }
+			x-on:contextmenu={ fmt.Sprintf("openContextMenu($event, %d, $root.dataset.mailbox)", msg.UID) }
 			x-on:touchstart={ fmt.Sprintf("start($event, %d)", msg.UID) }
 			x-on:touchmove="move($event)"
-			x-on:touchend={ fmt.Sprintf("end($event, %d, '%s')", msg.UID, mailbox) }
+			x-on:touchend={ fmt.Sprintf("end($event, %d, $root.dataset.mailbox)", msg.UID) }
 		>
 			<input
 				type="checkbox"

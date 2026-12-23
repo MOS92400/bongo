@@ -68,9 +68,9 @@ func TestMediaTypeParametersMatchByExactName(t *testing.T) {
 	}
 }
 
-// enmime has its own part limit, 10000 by default. It stays far above MaxParts,
-// so a message over ours degrades instead of failing with an error.
-func TestOwnPartLimitComesBeforeEnmimes(t *testing.T) {
+// enmime fails a message over its own part limit, which readParts sets to
+// MaxParts. That must come out as a degraded envelope, not as an error.
+func TestPartLimitDegrades(t *testing.T) {
 	part := textPart("text/plain", "", []byte("x"))
 	parts := make([][]byte, 10001)
 	for i := range parts {

@@ -2,7 +2,6 @@ package templates
 
 import (
 	"fmt"
-	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -46,36 +45,28 @@ func TestSearchResultsUseMailboxRowGrid(t *testing.T) {
 	mustNotContain(t, out, `results-header`)
 }
 
-// The query is user-typed and the list key is spliced into quoted Alpine
-// expressions: only the escaped form may appear there.
-func TestSearchListKeyEscapesQueryInAlpineExpressions(t *testing.T) {
+// The query is user-typed. The list key built from it travels in data
+// attributes, where the handlers read it; no Alpine expression carries it, in
+// any form.
+func TestSearchListKeyStaysOutOfAlpineExpressions(t *testing.T) {
 	query := `a'b"c<d>e`
 	results := []MessageSummary{{UID: 1, Mailbox: "INBOX", Subject: "s"}}
 	out := renderToString(t, SearchPage(query, results, 1, 1, len(results), false, []string{"INBOX"}, false))
 
-	attrs := regexp.MustCompile(`x-on:[a-z]+="([^"]*)"`).FindAllStringSubmatch(out, -1)
+	attrs := alpineAttr.FindAllStringSubmatch(out, -1)
 	if len(attrs) == 0 {
-		t.Fatal("no x-on attributes rendered")
+		t.Fatal("no Alpine attributes rendered")
 	}
-	sawKey := false
 	for _, m := range attrs {
-		v := m[1]
-		if !strings.Contains(v, "/search?q=") {
-			continue
+		if v := m[2]; strings.Contains(v, "/search") || strings.Contains(v, "a%27b") || strings.Contains(v, "a'b") || strings.Contains(v, "a&#39;b") || strings.Contains(v, "c<d") {
+			t.Errorf("the list key reached an Alpine attribute: %s=%q", m[1], v)
 		}
-		sawKey = true
-		if !strings.Contains(v, "a%27b%22c%3Cd%3Ee") {
-			t.Errorf("x-on attribute does not carry the escaped query: %s", v)
-		}
-		if strings.Contains(v, "a'b") || strings.Contains(v, "a&#39;b") || strings.Contains(v, "c<d") {
-			t.Errorf("the raw query reached an x-on attribute: %s", v)
-		}
-	}
-	if !sawKey {
-		t.Error("no x-on attribute carried the list key")
 	}
 	mustNotContain(t, out, `a'b`, `c<d>`)
-	mustContain(t, out, `data-bulk-url="/search/bulk?q=a%27b%22c%3Cd%3Ee"`)
+	mustContain(t, out,
+		`data-mailbox="/search?q=a%27b%22c%3Cd%3Ee"`, `data-bulk-url="/search/bulk?q=a%27b%22c%3Cd%3Ee"`,
+		`x-on:click="bulkAction($root.dataset.mailbox, 'delete')"`, `x-on:change="bulkMove($root.dataset.mailbox)"`,
+		`x-on:contextmenu="openContextMenu($event, 1, $root.dataset.mailbox)"`)
 }
 
 // The Move control is for search only: a folder's bulk bar is unchanged.

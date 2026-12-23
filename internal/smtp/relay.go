@@ -320,8 +320,10 @@ func (r *Relay) sendToHostOpts(ctx context.Context, addr, from string, recipient
 
 	// From here go-smtp drives the connection. Its Hello sends the (second,
 	// when TLS was not negotiated) EHLO with the same name, which also reads
-	// the extensions the remote offers over the final transport.
-	client := gosmtp.NewClient(&greetedConn{Conn: wire})
+	// the extensions the remote offers over the final transport. go-smtp caps
+	// the length of a reply line but not the number of continuation lines, so
+	// its replies are bounded here like the ones read before it.
+	client := gosmtp.NewClient(&greetedConn{Conn: &replyLimitConn{Conn: wire}})
 	defer client.Close()
 	if err := client.Hello(helo); err != nil {
 		return nil, nil, fmt.Errorf("EHLO %s to %s: %w", helo, addr, err)

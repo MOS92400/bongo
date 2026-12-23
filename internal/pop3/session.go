@@ -26,6 +26,14 @@ import (
 // that would otherwise hold a goroutine and socket open indefinitely.
 const defaultIdleTimeout = 10 * time.Minute
 
+// maxCommandLineLength is the longest command line the server reads, in octets
+// including the terminating CRLF. It is the size of the session's read buffer,
+// so a client, logged in or not, can never make the server hold more than this
+// much of its input: a longer line is refused and the connection closed. RFC
+// 2449 allows a command 255 octets; the margin leaves room for "USER " with the
+// longest address and for a long directory password.
+const maxCommandLineLength = 512
+
 // popMsg represents a message in the POP3 session snapshot.
 type popMsg struct {
 	uid      uint32
@@ -94,7 +102,7 @@ func newSession(
 ) *session {
 	return &session{
 		conn:        conn,
-		reader:      bufio.NewReader(conn),
+		reader:      newCommandReader(conn),
 		writer:      bufio.NewWriter(conn),
 		auth:        authenticator,
 		mailboxes:   mailboxes,
@@ -108,6 +116,13 @@ func newSession(
 		idleTimeout: defaultIdleTimeout,
 		deleted:     make(map[int]bool),
 	}
+}
+
+// newCommandReader returns the reader a session takes command lines from. Its
+// buffer is exactly maxCommandLineLength, which is what bounds a line: handle
+// reads with ReadSlice, which fails once the buffer is full.
+func newCommandReader(conn net.Conn) *bufio.Reader {
+	return bufio.NewReaderSize(conn, maxCommandLineLength)
 }
 
 // clientIP returns the remote client's IP for auth-throttle keying. The POP3
@@ -137,8 +152,17 @@ func (s *session) handle() {
 		// Drop the connection if the client goes idle between commands.
 		s.extendDeadline()
 
-		line, err := s.reader.ReadString('\n')
+		// ReadSlice never grows the buffer: a line that does not fit it comes
+		// back as ErrBufferFull instead of being collected in memory.
+		raw, err := s.reader.ReadSlice('\n')
 		if err != nil {
+			if errors.Is(err, bufio.ErrBufferFull) {
+				// Nothing of the line is kept and the rest of it is not read.
+				// The line is never logged.
+				s.logger.Debug("pop3: command line too long, closing connection", "ip", s.clientIP())
+				s.respond("-ERR command line too long")
+				return
+			}
 			if ne, ok := err.(net.Error); ok && ne.Timeout() {
 				// RFC 1939 autologout: close the connection without entering
 				// UPDATE state. No goodbye is sent (the client is gone, and a
@@ -147,7 +171,9 @@ func (s *session) handle() {
 			}
 			return
 		}
-		line = strings.TrimRight(line, "\r\n")
+		// raw points into the read buffer and is overwritten by the next read;
+		// the conversion copies it.
+		line := strings.TrimRight(string(raw), "\r\n")
 		if line == "" {
 			continue
 		}
@@ -406,7 +432,7 @@ func (s *session) handleSTLS() {
 	}
 
 	s.conn = tlsConn
-	s.reader = bufio.NewReader(tlsConn)
+	s.reader = newCommandReader(tlsConn)
 	s.writer = bufio.NewWriter(tlsConn)
 	s.isTLS = true
 }
