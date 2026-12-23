@@ -2419,132 +2419,118 @@ var styleBlockRe = regexp.MustCompile(`(?is)<style[^>]*>(.*?)</style>`)
 // cssRuleRe matches simple CSS rules: selector { declarations }.
 var cssRuleRe = regexp.MustCompile(`([^{]+)\{([^}]+)\}`)
 
-// inlineStyleBlocks extracts <style> blocks, applies their rules as inline
-// style attributes on matching elements, and removes the <style> blocks.
-func inlineStyleBlocks(htmlStr string) string {
-	// Extract all CSS rules from <style> blocks.
-	type cssRule struct {
-		selector     string
-		declarations string
-	}
-	var rules []cssRule
+const (
+	// maxStyleSelectors bounds the selectors taken from a message's style sheets,
+	// and maxInlinedStyle the bytes that all of them together may add to it.
+	// Newsletters stay well below both; past either the message shows unstyled.
+	maxStyleSelectors = 2000
+	maxInlinedStyle   = 4 << 20
+)
 
-	matches := styleBlockRe.FindAllStringSubmatch(htmlStr, -1)
-	for _, m := range matches {
-		cssContent := m[1]
-		ruleMatches := cssRuleRe.FindAllStringSubmatch(cssContent, -1)
-		for _, rm := range ruleMatches {
-			sel := strings.TrimSpace(rm[1])
-			decl := strings.TrimSpace(rm[2])
-			// Only handle simple selectors: element, .class, #id.
-			// Skip pseudo-classes, combinators, media queries, etc.
+// styleRules holds the declarations of simple selectors, in the order found.
+type styleRules struct {
+	declarations []string
+	bySelector   map[string][]int // "p", ".class" or "#id" to declarations
+}
+
+func (r *styleRules) add(selector, declarations string) {
+	if !strings.HasPrefix(selector, ".") && !strings.HasPrefix(selector, "#") {
+		selector = strings.ToLower(selector)
+	}
+	r.bySelector[selector] = append(r.bySelector[selector], len(r.declarations))
+	r.declarations = append(r.declarations, declarations)
+}
+
+// apply adds the declarations of every rule that matches t to its style
+// attribute, the last rule first and the tag's own style after them. It returns
+// what is left of room, in bytes: zero as soon as a rule does not fit, after
+// which there is nothing more to match.
+func (r *styleRules) apply(t *html.Token, room int) int {
+	matched := slices.Clone(r.bySelector[t.Data])
+	style := -1
+	for i, a := range t.Attr {
+		switch a.Key {
+		case "class":
+			for c := range strings.FieldsSeq(a.Val) {
+				if len(matched) > maxStyleSelectors {
+					break
+				}
+				matched = append(matched, r.bySelector["."+c]...)
+			}
+		case "id":
+			matched = append(matched, r.bySelector["#"+a.Val]...)
+		case "style":
+			style = i
+		}
+	}
+	if len(matched) == 0 {
+		return room
+	}
+	slices.Sort(matched)
+	var b strings.Builder
+	for _, i := range slices.Backward(slices.Compact(matched)) {
+		d := strings.TrimSuffix(r.declarations[i], ";")
+		if len(d)+2 > room {
+			room = 0
+			break
+		}
+		room -= len(d) + 2
+		b.WriteString(d + "; ")
+	}
+	if style >= 0 {
+		b.WriteString(t.Attr[style].Val)
+		t.Attr[style].Val = b.String()
+	} else {
+		t.Attr = append(t.Attr, html.Attribute{Key: "style", Val: strings.TrimSpace(b.String())})
+	}
+	return room
+}
+
+// inlineStyleBlocks applies the rules of <style> blocks as inline style
+// attributes on matching elements, and removes the <style> blocks. It rewrites
+// the tags one by one and builds no tree: an HTML tree can be far larger than
+// its source, and anyone can send the source. The caller sanitises the result.
+func inlineStyleBlocks(htmlStr string) string {
+	rules := styleRules{bySelector: map[string][]int{}}
+	for _, m := range styleBlockRe.FindAllStringSubmatch(htmlStr, -1) {
+		for _, rm := range cssRuleRe.FindAllStringSubmatch(m[1], -1) {
+			sel, decl := strings.TrimSpace(rm[1]), strings.TrimSpace(rm[2])
+			// Only simple selectors are handled: element, .class, #id. Skip
+			// pseudo-classes, combinators, media queries and the like.
 			if strings.ContainsAny(sel, ":@+~>[]") {
 				continue
 			}
-			rules = append(rules, cssRule{selector: sel, declarations: decl})
-		}
-	}
-
-	// Remove <style> blocks.
-	htmlStr = styleBlockRe.ReplaceAllString(htmlStr, "")
-
-	if len(rules) == 0 {
-		return htmlStr
-	}
-
-	// Parse HTML and apply inline styles.
-	doc, err := html.Parse(strings.NewReader(htmlStr))
-	if err != nil {
-		return htmlStr
-	}
-
-	for _, rule := range rules {
-		// Handle comma-separated selectors.
-		for _, sel := range strings.Split(rule.selector, ",") {
-			sel = strings.TrimSpace(sel)
-			if sel == "" {
-				continue
-			}
-			applyRuleToNodes(doc, sel, rule.declarations)
-		}
-	}
-
-	var buf bytes.Buffer
-	if err := html.Render(&buf, doc); err != nil {
-		return htmlStr
-	}
-
-	// html.Render wraps in <html><head><body>; extract the body content.
-	rendered := buf.String()
-	if idx := strings.Index(rendered, "<body>"); idx >= 0 {
-		rendered = rendered[idx+6:]
-		if end := strings.LastIndex(rendered, "</body>"); end >= 0 {
-			rendered = rendered[:end]
-		}
-	}
-	return rendered
-}
-
-// applyRuleToNodes applies CSS declarations to nodes matching a simple selector.
-func applyRuleToNodes(n *html.Node, selector, declarations string) {
-	if n.Type == html.ElementNode && matchesSelector(n, selector) {
-		// Append to existing style attribute.
-		existingStyle := ""
-		for i, a := range n.Attr {
-			if a.Key == "style" {
-				existingStyle = a.Val
-				n.Attr = append(n.Attr[:i], n.Attr[i+1:]...)
-				break
-			}
-		}
-		newStyle := declarations
-		if existingStyle != "" {
-			// Existing inline styles take precedence (appended last).
-			if !strings.HasSuffix(newStyle, ";") {
-				newStyle += ";"
-			}
-			newStyle += " " + existingStyle
-		}
-		n.Attr = append(n.Attr, html.Attribute{Key: "style", Val: newStyle})
-	}
-	for c := n.FirstChild; c != nil; c = c.NextSibling {
-		applyRuleToNodes(c, selector, declarations)
-	}
-}
-
-// matchesSelector checks if a node matches a simple CSS selector.
-func matchesSelector(n *html.Node, selector string) bool {
-	selector = strings.TrimSpace(selector)
-	if selector == "" {
-		return false
-	}
-
-	switch {
-	case strings.HasPrefix(selector, "."):
-		// Class selector.
-		className := selector[1:]
-		for _, a := range n.Attr {
-			if a.Key == "class" {
-				for _, c := range strings.Fields(a.Val) {
-					if c == className {
-						return true
-					}
+			for one := range strings.SplitSeq(sel, ",") {
+				if one = strings.TrimSpace(one); one != "" && len(rules.declarations) < maxStyleSelectors {
+					rules.add(one, decl)
 				}
 			}
 		}
-	case strings.HasPrefix(selector, "#"):
-		// ID selector.
-		id := selector[1:]
-		for _, a := range n.Attr {
-			if a.Key == "id" && a.Val == id {
-				return true
+	}
+	htmlStr = styleBlockRe.ReplaceAllString(htmlStr, "")
+	if len(rules.declarations) == 0 {
+		return htmlStr
+	}
+
+	var out strings.Builder
+	room := maxInlinedStyle
+	z := html.NewTokenizer(strings.NewReader(htmlStr))
+	for {
+		tt := z.Next()
+		if tt == html.ErrorToken {
+			return out.String()
+		}
+		// Raw is only valid until Token is called.
+		raw := string(z.Raw())
+		if room > 0 && (tt == html.StartTagToken || tt == html.SelfClosingTagToken) {
+			t := z.Token()
+			if left := rules.apply(&t, room); left != room {
+				room = left
+				raw = t.String()
 			}
 		}
-	default:
-		// Element selector.
-		return strings.EqualFold(n.Data, selector)
+		out.WriteString(raw)
 	}
-	return false
 }
 
 // decodeMailbox URL-decodes a mailbox name from a chi URL parameter.
