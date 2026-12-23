@@ -19,6 +19,55 @@ const relayCommandTimeout = 5 * time.Minute
 // STARTTLS error (a failed handshake) leaves it unusable.
 var errSTARTTLSRefused = errors.New("STARTTLS refused by remote")
 
+// relayMaxReplySize bounds one reply from the remote, continuation lines
+// included. net/textproto reads a line of any length and joins any number of
+// continuation lines into one string, so without a bound a remote MX could
+// grow a single reply until the process runs out of memory. A reply line is
+// at most 512 bytes (RFC 5321 section 4.5.3.1.5) and real replies are a few
+// lines, so the bound is far above anything a working server sends.
+const relayMaxReplySize = 64 << 10
+
+// errReplyTooLarge is the error for a reply larger than relayMaxReplySize. It
+// fails the delivery attempt like any other connection error.
+var errReplyTooLarge = errors.New("SMTP reply from remote exceeds the size limit")
+
+// replyLimitConn stops reading once the remote has sent more than
+// relayMaxReplySize bytes since the last write to it. The relay never
+// pipelines: each command is written and its reply read before the next
+// write, so the bytes read since the last write are one reply (or the
+// greeting). After that the conversation is out of step, so every later read
+// and write fails too.
+//
+// It wraps the connection the SMTP text is read from, above TLS, so that a
+// handshake is not counted as a reply.
+type replyLimitConn struct {
+	net.Conn
+	read int  // bytes read since the last write
+	over bool // a reply passed the limit
+}
+
+func (c *replyLimitConn) Read(p []byte) (int, error) {
+	room := relayMaxReplySize - c.read
+	if room <= 0 {
+		c.over = true
+		return 0, errReplyTooLarge
+	}
+	if len(p) > room {
+		p = p[:room]
+	}
+	n, err := c.Conn.Read(p)
+	c.read += n
+	return n, err
+}
+
+func (c *replyLimitConn) Write(p []byte) (int, error) {
+	if c.over {
+		return 0, errReplyTooLarge
+	}
+	c.read = 0
+	return c.Conn.Write(p)
+}
+
 // probeSTARTTLS reads the greeting and sends the first EHLO, reporting whether
 // the remote offers STARTTLS. A remote that does not know EHLO is greeted with
 // HELO instead and offers nothing. It leaves conn at a command boundary.
@@ -28,7 +77,7 @@ func probeSTARTTLS(conn net.Conn, helo string) (bool, error) {
 	}
 	defer func() { _ = conn.SetDeadline(time.Time{}) }()
 
-	tp := textproto.NewConn(conn)
+	tp := textproto.NewConn(&replyLimitConn{Conn: conn})
 	if _, _, err := tp.ReadResponse(220); err != nil {
 		return false, err
 	}
@@ -67,7 +116,7 @@ func startTLSOn(conn net.Conn, cfg *tls.Config) (*tls.Conn, error) {
 	}
 	defer func() { _ = conn.SetDeadline(time.Time{}) }()
 
-	tp := textproto.NewConn(conn)
+	tp := textproto.NewConn(&replyLimitConn{Conn: conn})
 	if err := tp.PrintfLine("STARTTLS"); err != nil {
 		return nil, err
 	}
