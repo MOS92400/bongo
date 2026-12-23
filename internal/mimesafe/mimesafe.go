@@ -18,6 +18,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/jhillyerd/enmime/v2"
 )
@@ -165,7 +166,10 @@ func partHeader(raw []byte, pos int, stack []level, preamble bool) (hdr []byte, 
 				}
 				end = cn
 			}
-			if b, _ := multipartBoundary(raw[pos:end], false); b != nil {
+			// A header over the boundary limits is returned as well: the caller
+			// reads it again and reports the error. Skipping it would leave a
+			// level enmime may still descend into out of the count.
+			if b, err := multipartBoundary(raw[pos:end], false); b != nil || err != nil {
 				return raw[pos:end], end
 			}
 			n = end
@@ -289,6 +293,13 @@ func newLevel(boundaries [][]byte) level {
 // than this is not legitimate mail, and matching cost grows with the count.
 const maxBoundaryCandidates = 16
 
+// maxBoundaryLen bounds the length of one reading. RFC 2046 allows 70
+// characters; the limit is the longest boundary whose delimiter ("--" plus the
+// boundary) still fits the 998-character line of RFC 5322, so mail that merely
+// exceeds RFC 2046 keeps parsing, while no reading is compared or copied at
+// more than this size.
+const maxBoundaryLen = 996
+
 // nearStart is how far into a line enmime still notices a delimiter. It peeks a
 // fixed window after each newline and searches that window, so a delimiter a
 // character or two in ("0--b") counts, while one deep in a header line does not.
@@ -389,7 +400,12 @@ func isSpace(c byte) bool {
 // safe.
 func multipartBoundary(block []byte, top bool) ([][]byte, error) {
 	var cands [][]byte
-	add := func(v string) {
+	// add reports whether the block is still within the limits. Both limits are
+	// checked here, as each reading is found and before it is compared or
+	// copied, so a block made of boundary= tokens is refused at the first
+	// reading over a limit instead of after all of them were collected.
+	var refused error
+	add := func(v string) bool {
 		// Cut at a parameter separator or space: a shorter prefix matches more
 		// lines, which only over-counts, whereas enmime may have stopped the value
 		// earlier than ParseMediaType or the lenient reader did.
@@ -397,14 +413,23 @@ func multipartBoundary(block []byte, top bool) ([][]byte, error) {
 			v = v[:i]
 		}
 		if v == "" {
-			return
+			return true
+		}
+		if len(v) > maxBoundaryLen {
+			refused = fmt.Errorf("%w: boundary reading longer than %d bytes", ErrTooComplex, maxBoundaryLen)
+			return false
 		}
 		for _, c := range cands {
 			if string(c) == v {
-				return
+				return true
 			}
 		}
+		if len(cands) == maxBoundaryCandidates {
+			refused = fmt.Errorf("%w: more than %d boundary readings in one header", ErrTooComplex, maxBoundaryCandidates)
+			return false
+		}
 		cands = append(cands, []byte(v))
+		return true
 	}
 	sawMultipart := false
 	// Every Content-Type header is considered: duplicates are legal to send and
@@ -415,21 +440,20 @@ func multipartBoundary(block []byte, top bool) ([][]byte, error) {
 			sawMultipart = true
 		}
 		if _, params, err := mime.ParseMediaType(ct); err == nil || errors.Is(err, mime.ErrInvalidMediaParameter) {
-			add(params["boundary"])
+			if !add(params["boundary"]) {
+				return nil, refused
+			}
 		}
-		for _, v := range lenientBoundaries(ct) {
-			add(v)
+		if !lenientBoundaries(ct, add) {
+			return nil, refused
 		}
 	}
 	// enmime's header reader folds and skips malformed lines in ways a strict
 	// reader does not predict (a fuzzer found a boundary reached through a stray
 	// ":" line, and one whose quoting left two readings), so every boundary
 	// parameter anywhere in the block is a candidate too.
-	for _, v := range lenientBoundaries(string(block)) {
-		add(v)
-	}
-	if len(cands) > maxBoundaryCandidates {
-		return nil, fmt.Errorf("%w: %d boundary readings in one header", ErrTooComplex, len(cands))
+	if !lenientBoundaries(string(block), add) {
+		return nil, refused
 	}
 	if top && !sawMultipart {
 		return nil, nil
@@ -440,13 +464,19 @@ func multipartBoundary(block []byte, top bool) ([][]byte, error) {
 	return cands, nil
 }
 
-// lenientBoundaries extracts every boundary=... value from text that
-// mime.ParseMediaType may have rejected, since enmime is tolerant of such headers.
-func lenientBoundaries(ct string) []string {
+// lenientBoundaries passes yield every boundary=... value from text that
+// mime.ParseMediaType may have rejected, since enmime is tolerant of such
+// headers. It stops, and returns false, as soon as yield returns false.
+//
+// The work per value is bounded, which keeps the scan linear however many
+// values the text holds: the white space that ends the text is dropped once
+// instead of once per value, and a value is read no further than one byte past
+// maxBoundaryLen, which is all the caller needs to refuse it.
+func lenientBoundaries(ct string, yield func(string) bool) bool {
 	// strings.ToLower can change the byte length of invalid UTF-8, so search
 	// the original with a case-folding compare instead of indexing a copy.
 	const key = "boundary"
-	var out []string
+	ct = strings.TrimRightFunc(ct, unicode.IsSpace)
 	for i := 0; i+len(key) <= len(ct); i++ {
 		if !strings.EqualFold(ct[i:i+len(key)], key) {
 			continue
@@ -455,17 +485,18 @@ func lenientBoundaries(ct string) []string {
 		if !strings.HasPrefix(rest, "=") {
 			continue
 		}
-		v := strings.TrimSpace(rest[1:])
-		if rest, ok := strings.CutPrefix(v, `"`); ok {
-			v, _, _ = strings.Cut(rest, `"`)
+		v, quoted := strings.CutPrefix(strings.TrimLeftFunc(rest[1:], unicode.IsSpace), `"`)
+		v = v[:min(len(v), maxBoundaryLen+1)]
+		if quoted {
+			v, _, _ = strings.Cut(v, `"`)
 		} else if j := strings.IndexAny(v, ";"+blank+"\r\n"); j >= 0 {
 			v = v[:j]
 		}
-		if v != "" {
-			out = append(out, v)
+		if v != "" && !yield(v) {
+			return false
 		}
 	}
-	return out
+	return true
 }
 
 // headerNamed reports whether line is a header called name (lower case) and
