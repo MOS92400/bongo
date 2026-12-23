@@ -29,11 +29,15 @@ var trustLabels = enmime.DisableCharacterDetection(true)
 // trustingParser reads header blocks and builds envelopes from parsed parts. It
 // is not written after this and its methods take the Parser by value, so it is
 // safe to share. It must not parse a body: only readParts applies the limits.
-var trustingParser = enmime.NewParser(trustLabels, enmime.SetCustomParseMediaType(parseBoundedMediaType))
+var trustingParser = enmime.NewParser(trustLabels, enmime.DisableTextConversion(true),
+	enmime.MaxStoredPartErrors(maxPartErrors), enmime.SetCustomParseMediaType(parseBoundedMediaType))
 
 // parseFull parses a message, at most twice whatever it holds; reparsed reports
 // the second parse. An error that wraps ErrTooComplex means it is over a limit.
 func parseFull(raw []byte) (env *enmime.Envelope, reparsed bool, err error) {
+	if err := checkBase64(raw); err != nil {
+		return nil, false, err
+	}
 	root, err := readParts(raw, trustLabels)
 	if errors.Is(err, ErrTooComplex) {
 		return nil, false, err
@@ -63,11 +67,15 @@ func parseFull(raw []byte) (env *enmime.Envelope, reparsed bool, err error) {
 	return env, reparsed, err
 }
 
-// buildEnvelope collects the text, HTML and attachments of parsed parts.
+// buildEnvelope collects the text, HTML and attachments of parsed parts. The text
+// of a message with only HTML comes from htmlToText, not from enmime's conversion.
 func buildEnvelope(root *enmime.Part) (*enmime.Envelope, error) {
 	env, err := trustingParser.EnvelopeFromPart(root)
 	if err != nil {
 		return nil, fmt.Errorf("mimesafe: build envelope: %w", err)
+	}
+	if env.Text == "" && env.HTML != "" {
+		env.Text = htmlToText(env.HTML)
 	}
 	if err := env.GatherNestedErrors(); err != nil {
 		return nil, fmt.Errorf("mimesafe: gather part errors: %w", err)

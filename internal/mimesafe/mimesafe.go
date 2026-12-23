@@ -24,12 +24,13 @@ import (
 )
 
 const (
-	// MaxDepth is the deepest multipart nesting that is parsed. Measured on an
-	// unclosed chain, depth 16 costs about 15ms and 20 costs 250ms, so anything
-	// higher defends nothing. Legitimate mail stays at depth 6 or less, and
+	// MaxDepth is the deepest multipart nesting that is parsed. An unclosed chain
+	// doubles the parse time per level, and more so the longer its boundaries; a
+	// message has room for a hundred such chains. At 10 the worst of them costs
+	// well under a second, at 16 a minute. Legitimate mail stays at 6 or less, and
 	// forwarded messages (message/rfc822) are not recursed into by enmime so they
 	// add no depth.
-	MaxDepth = 16
+	MaxDepth = 10
 
 	// MaxParts is the largest number of MIME parts that is parsed. A flat
 	// multipart with 1000 parts costs about 40ms; 10k costs 0.75s.
@@ -294,14 +295,13 @@ func newLevel(boundaries [][]byte) level {
 
 // maxBoundaryCandidates bounds the readings tried for one Content-Type. More
 // than this is not legitimate mail, and matching cost grows with the count.
-const maxBoundaryCandidates = 16
+const maxBoundaryCandidates = 8
 
-// maxBoundaryLen bounds the length of one reading. RFC 2046 allows 70
-// characters; the limit is the longest boundary whose delimiter ("--" plus the
-// boundary) still fits the 998-character line of RFC 5322, so mail that merely
-// exceeds RFC 2046 keeps parsing, while no reading is compared or copied at
-// more than this size.
-const maxBoundaryLen = 996
+// maxBoundaryLen bounds the length of a boundary. RFC 2046 allows 70 characters.
+// The cost of an unclosed level grows with it. Check passes over a longer
+// reading, which may be only a link in some header; readParts refuses the
+// message if enmime takes it for a boundary.
+const maxBoundaryLen = 256
 
 // nearStart is how far into a line enmime still notices a delimiter. It peeks a
 // fixed window after each newline and searches that window, so a delimiter a
@@ -318,23 +318,28 @@ const nearStart = 2
 // only over-count. The caller pops a level only for a delimiter at column 0,
 // since a nearer-the-middle one depends on enmime's window and state.
 func matchBoundary(stack []level, line []byte) (idx int, atStart, col0, closing bool) {
+	idx = -1
+	// Most lines hold no "--", and every prefix starts with it.
+	first := bytes.Index(line, []byte("--"))
+	if first < 0 {
+		return idx, false, false, false
+	}
 	for i := len(stack) - 1; i >= 0; i-- {
 		for _, p := range stack[i].prefixes {
-			j := findDelim(line, p)
-			if j < 0 || (j > nearStart && stack[i].seen) {
+			j := findDelim(line[first:], p)
+			if j < 0 {
 				continue
 			}
-			return i, true, j == 0, j == 0 && bytes.HasPrefix(line[len(p):], []byte("--"))
-		}
-	}
-	for i := len(stack) - 1; i >= 0; i-- {
-		for _, p := range stack[i].prefixes {
-			if findDelim(line, p) >= 0 {
-				return i, false, false, false
+			j += first
+			if j <= nearStart || !stack[i].seen {
+				return i, true, j == 0, j == 0 && bytes.HasPrefix(line[len(p):], []byte("--"))
+			}
+			if idx < 0 {
+				idx = i
 			}
 		}
 	}
-	return -1, false, false, false
+	return idx, false, false, false
 }
 
 // findDelim returns the offset of the first occurrence of prefix in line that
@@ -403,10 +408,9 @@ func isSpace(c byte) bool {
 // safe.
 func multipartBoundary(block []byte, top bool) ([][]byte, error) {
 	var cands [][]byte
-	// add reports whether the block is still within the limits. Both limits are
-	// checked here, as each reading is found and before it is compared or
-	// copied, so a block made of boundary= tokens is refused at the first
-	// reading over a limit instead of after all of them were collected.
+	// add reports whether the block is still within maxBoundaryCandidates. The
+	// limits are checked here, as each reading is found and before it is compared
+	// or copied, and not after all of them were collected.
 	var refused error
 	add := func(v string) bool {
 		// Cut at a parameter separator or space: a shorter prefix matches more
@@ -415,12 +419,8 @@ func multipartBoundary(block []byte, top bool) ([][]byte, error) {
 		if i := strings.IndexAny(v, ";"+blank); i > 0 {
 			v = v[:i]
 		}
-		if v == "" {
+		if v == "" || len(v) > maxBoundaryLen {
 			return true
-		}
-		if len(v) > maxBoundaryLen {
-			refused = fmt.Errorf("%w: boundary reading longer than %d bytes", ErrTooComplex, maxBoundaryLen)
-			return false
 		}
 		for _, c := range cands {
 			if string(c) == v {
@@ -451,15 +451,15 @@ func multipartBoundary(block []byte, top bool) ([][]byte, error) {
 			return nil, refused
 		}
 	}
+	if top && !sawMultipart {
+		return nil, nil
+	}
 	// enmime's header reader folds and skips malformed lines in ways a strict
 	// reader does not predict (a fuzzer found a boundary reached through a stray
 	// ":" line, and one whose quoting left two readings), so every boundary
 	// parameter anywhere in the block is a candidate too.
 	if !lenientBoundaries(string(block), add) {
 		return nil, refused
-	}
-	if top && !sawMultipart {
-		return nil, nil
 	}
 	if top && cands == nil {
 		return [][]byte{{}}, nil
@@ -474,7 +474,7 @@ func multipartBoundary(block []byte, top bool) ([][]byte, error) {
 // The work per value is bounded, which keeps the scan linear however many
 // values the text holds: the white space that ends the text is dropped once
 // instead of once per value, and a value is read no further than one byte past
-// maxBoundaryLen, which is all the caller needs to refuse it.
+// maxBoundaryLen, which is all the caller needs to pass over it.
 func lenientBoundaries(ct string, yield func(string) bool) bool {
 	// strings.ToLower can change the byte length of invalid UTF-8, so search
 	// the original with a case-folding compare instead of indexing a copy.

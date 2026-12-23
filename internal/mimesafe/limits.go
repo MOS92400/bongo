@@ -26,6 +26,15 @@ const (
 	// maxMediaTypeWork bounds that cost over one parse, as the sum of the squared
 	// lengths: 16 values of the longest, or thousands of ordinary ones.
 	maxMediaTypeWork = 16 * maxMediaTypeLen * maxMediaTypeLen
+
+	// maxPartErrors bounds the errors kept for one part. enmime records one per
+	// malformed header line, at some 60 times the size of a short line.
+	maxPartErrors = 100
+
+	// maxBadBase64 bounds the characters in base64 parts that are not base64.
+	// enmime keeps an error with a stack trace for each, about 460 bytes, and
+	// its other limits do not cover them.
+	maxBadBase64 = 64 << 10
 )
 
 // limiter holds the state of one parse. It must not be shared between parses.
@@ -42,7 +51,8 @@ type limiter struct {
 // ErrTooComplex means the message must not be parsed any further.
 func readParts(raw []byte, ops ...enmime.Option) (*enmime.Part, error) {
 	l := &limiter{}
-	ops = append(ops, enmime.MaxMIMEParts(MaxParts), enmime.SetCustomParseMediaType(l.parseMediaType))
+	ops = append(ops, enmime.MaxMIMEParts(MaxParts), enmime.MaxStoredPartErrors(maxPartErrors),
+		enmime.SetCustomParseMediaType(l.parseMediaType))
 	root, err := enmime.NewParser(ops...).ReadParts(bytes.NewReader(raw))
 	l.parsed = true // the parts keep the parser, which building the envelope calls
 	if l.err != nil {
@@ -72,12 +82,78 @@ func (l *limiter) parseMediaType(value string) (string, map[string]string, []str
 	if err != nil || l.parsed || params["boundary"] == "" {
 		return mtype, params, invalid, err
 	}
+	if n := len(params["boundary"]); n > maxBoundaryLen {
+		l.err = fmt.Errorf("%w: boundary of %d bytes exceeds %d", ErrTooComplex, n, maxBoundaryLen)
+		return "", nil, nil, l.err
+	}
 	l.levels++
 	if depth := l.depth(); depth > MaxDepth {
 		l.err = fmt.Errorf("%w: depth exceeds %d", ErrTooComplex, MaxDepth)
 		return "", nil, nil, l.err
 	}
 	return mtype, params, invalid, nil
+}
+
+// checkBase64 refuses a message whose base64 parts hold more than maxBadBase64
+// characters that are not base64. Only a message that has that many of them
+// somewhere, and names the encoding, is parsed for it: once, without decoding,
+// so that the parts looked at are the ones enmime will decode.
+func checkBase64(raw []byte) error {
+	if !mentionsBase64(raw) || badBase64(raw) <= maxBadBase64 {
+		return nil
+	}
+	root, err := readParts(raw, enmime.RawContent(true))
+	if errors.Is(err, ErrTooComplex) {
+		return err
+	}
+	if err != nil {
+		return nil //nolint:nilerr // the parse proper meets the same error and reports it
+	}
+	if n := badBase64InParts(root); n > maxBadBase64 {
+		return fmt.Errorf("%w: %d invalid base64 characters exceed %d", ErrTooComplex, n, maxBadBase64)
+	}
+	return nil
+}
+
+func badBase64InParts(p *enmime.Part) int {
+	n := 0
+	if strings.EqualFold(p.Header.Get("Content-Transfer-Encoding"), "base64") {
+		n = badBase64(p.Content)
+	}
+	for c := p.FirstChild; c != nil; c = c.NextSibling {
+		n += badBase64InParts(c)
+	}
+	return n
+}
+
+// mentionsBase64 reports whether b holds the word base64 in any case.
+func mentionsBase64(b []byte) bool {
+	for i := 0; ; {
+		j := bytes.Index(b[i:], []byte("64"))
+		if j < 0 {
+			return false
+		}
+		i += j
+		if i >= 4 && bytes.EqualFold(b[i-4:i], []byte("base")) {
+			return true
+		}
+		i += 2
+	}
+}
+
+// badBase64 counts the bytes that enmime strips from base64 with an error. It
+// looks at the low seven bits of each, as enmime does.
+func badBase64(b []byte) int {
+	n := 0
+	for _, c := range b {
+		switch c &= 0x7f; {
+		case 'a' <= c && c <= 'z', 'A' <= c && c <= 'Z', '0' <= c && c <= '9':
+		case c == '+', c == '/', c == '=', c == ' ', c == '\t', c == '\r', c == '\n':
+		default:
+			n++
+		}
+	}
+	return n
 }
 
 // parseBoundedMediaType is enmime's media type parser for a value of bounded length.

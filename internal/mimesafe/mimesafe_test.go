@@ -214,44 +214,49 @@ func TestCheckBoundaryReadingLimits(t *testing.T) {
 	const top = "Content-Type: multipart/mixed; boundary=o\r\n"
 	atCap := strings.Repeat("L", maxBoundaryLen)
 	overCap := atCap + "L"
+	const (
+		within    = iota
+		overCheck // refused by Check
+		overParse // passed over by Check, refused once enmime reads it
+	)
 	tests := []struct {
-		name    string
-		raw     string
-		wantErr bool
+		name string
+		raw  string
+		want int
 	}{
 		// "o" is a reading too, so this header holds maxBoundaryCandidates of them.
-		{"readings at the cap", top + "X:" + readings(maxBoundaryCandidates-1) + "\r\n" + twoParts("o"), false},
-		{"readings over the cap", top + "X:" + readings(maxBoundaryCandidates) + "\r\n" + twoParts("o"), true},
-		{"one reading repeated", top + "X:" + strings.Repeat(" boundary=o", 5000) + "\r\n" + twoParts("o"), false},
-		{"length at the cap", "Content-Type: multipart/mixed; boundary=" + atCap + "\r\n" + twoParts(atCap), false},
-		{"length over the cap", "Content-Type: multipart/mixed; boundary=" + overCap + "\r\n" + twoParts(overCap), true},
-		{"quoted length over the cap", "Content-Type: multipart/mixed; boundary=\"" + overCap + "\"\r\n" + twoParts(overCap), true},
-		{"unterminated quote over the cap", "Content-Type: multipart/mixed; boundary=\"" + overCap + "\r\n" + twoParts(overCap), true},
-		// Only the text up to the first space is the reading, however long the value.
-		{"long quoted value with a short reading", "Content-Type: multipart/mixed; boundary=\"o " + overCap + overCap + "\"\r\n" + twoParts("o"), false},
-		{"length at the cap outside Content-Type", top + "X: boundary=" + atCap + "\r\n" + twoParts("o"), false},
-		{"length over the cap outside Content-Type", top + "X: boundary=" + overCap + "\r\n" + twoParts("o"), true},
+		{"readings at the cap", top + "X:" + readings(maxBoundaryCandidates-1) + "\r\n" + twoParts("o"), within},
+		{"readings over the cap", top + "X:" + readings(maxBoundaryCandidates) + "\r\n" + twoParts("o"), overCheck},
+		{"one reading repeated", top + "X:" + strings.Repeat(" boundary=o", 5000) + "\r\n" + twoParts("o"), within},
+		{"length at the cap", "Content-Type: multipart/mixed; boundary=" + atCap + "\r\n" + twoParts(atCap), within},
+		{"length over the cap", "Content-Type: multipart/mixed; boundary=" + overCap + "\r\n" + twoParts(overCap), overParse},
+		{"quoted length over the cap", "Content-Type: multipart/mixed; boundary=\"" + overCap + "\"\r\n" + twoParts(overCap), overParse},
+		{"unterminated quote over the cap", "Content-Type: multipart/mixed; boundary=\"" + overCap + "\r\n" + twoParts(overCap), overParse},
+		// Check reads up to the first space, enmime the whole value.
+		{"long quoted value with a short reading", "Content-Type: multipart/mixed; boundary=\"o " + overCap + overCap + "\"\r\n" + twoParts("o"), overParse},
+		{"length at the cap outside Content-Type", top + "X: boundary=" + atCap + "\r\n" + twoParts("o"), within},
+		{"length over the cap outside Content-Type", top + "X: boundary=" + overCap + "\r\n" + twoParts("o"), within},
 		// Tokens with no separator between them: each reading runs to the end of the line.
-		{"tokens without separators, long line", top + "X: " + strings.Repeat("boundary=", 200) + "z\r\n" + twoParts("o"), true},
-		{"tokens without separators, short line", top + "X: " + strings.Repeat("boundary=", maxBoundaryCandidates) + "z\r\n" + twoParts("o"), true},
-		{"part header readings over the cap", top + "\r\n--o\r\nContent-Type: multipart/mixed;" + readings(maxBoundaryCandidates+1) + "\r\n\r\nx\r\n--o--\r\n", true},
-		{"part header length over the cap", top + "\r\n--o\r\nContent-Type: multipart/mixed; boundary=" + overCap + "\r\n" + twoParts(overCap) + "--o--\r\n", true},
-		// A level's text before its first delimiter: a header over the limits there
-		// must be reported, not skipped, or the level it opens goes uncounted.
-		{"preamble readings over the cap", top + "\r\n\r\nContent-Type: multipart/mixed;" + readings(maxBoundaryCandidates+1) + "\r\n" + twoParts("r0"), true},
-		{"preamble length over the cap", top + "\r\n\r\nContent-Type: multipart/mixed; boundary=" + overCap + "\r\n" + twoParts(overCap), true},
+		{"tokens without separators, long line", top + "X: " + strings.Repeat("boundary=", 200) + "z\r\n" + twoParts("o"), overCheck},
+		{"tokens without separators, short line", top + "X: " + strings.Repeat("boundary=", maxBoundaryCandidates) + "z\r\n" + twoParts("o"), overCheck},
+		{"part header readings over the cap", top + "\r\n--o\r\nContent-Type: multipart/mixed;" + readings(maxBoundaryCandidates+1) + "\r\n\r\nx\r\n--o--\r\n", overCheck},
+		{"part header length over the cap", top + "\r\n--o\r\nContent-Type: multipart/mixed; boundary=" + overCap + "\r\n" + twoParts(overCap) + "--o--\r\n", overParse},
+		// A level's text before its first delimiter.
+		{"preamble readings over the cap", top + "\r\n\r\nContent-Type: multipart/mixed;" + readings(maxBoundaryCandidates+1) + "\r\n" + twoParts("r0"), overCheck},
+		{"preamble length over the cap", top + "\r\n\r\nContent-Type: multipart/mixed; boundary=" + overCap + "\r\n" + twoParts(overCap), within},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			depth, parts, err := Check([]byte(tt.raw))
-			if tt.wantErr {
-				if !errors.Is(err, ErrTooComplex) {
-					t.Fatalf("Check err = %v, want ErrTooComplex", err)
-				}
-				return
+			if got := errors.Is(err, ErrTooComplex); got != (tt.want == overCheck) {
+				t.Fatalf("Check err = %v", err)
 			}
-			if err != nil {
-				t.Fatalf("Check: %v", err)
+			_, degraded, rerr := ReadEnvelope([]byte(tt.raw))
+			if rerr != nil || degraded != (tt.want != within) {
+				t.Fatalf("ReadEnvelope: degraded = %v, err = %v", degraded, rerr)
+			}
+			if tt.want != within || strings.Contains(tt.name, "preamble") {
+				return
 			}
 			// Both parts are counted, so the reading at the limit is really matched.
 			if depth != 1 || parts != 2 {
