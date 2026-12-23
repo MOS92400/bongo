@@ -1389,7 +1389,10 @@ document.addEventListener('alpine:init', () => {
   }));
 
   // Spam scan progress component: starts a background scan and streams progress via SSE.
-  Alpine.data('spamScan', (mailbox) => ({
+  // Used as x-data="spamScan". The mailbox is read from data-mailbox on the
+  // component's element, never passed in the x-data expression: the name
+  // comes from the URL, and a quote in it would be evaluated by Alpine.
+  Alpine.data('spamScan', () => ({
     scanning: false,
     progress: { scanned: 0, spam: 0, total: 0, done: false },
     result: null,
@@ -1397,6 +1400,7 @@ document.addEventListener('alpine:init', () => {
 
     async startScan() {
       if (this.scanning) return;
+      const mailbox = this.$root.dataset.mailbox;
       this.scanning = true;
       this.result = null;
       this.progress = { scanned: 0, spam: 0, total: 0, done: false };
@@ -1442,6 +1446,7 @@ document.addEventListener('alpine:init', () => {
 
     cancelScan() {
       if (!this.scanning) return;
+      const mailbox = this.$root.dataset.mailbox;
       fetch('/api/mailbox/' + encodeURIComponent(mailbox) + '/scan', { method: 'DELETE' }).catch(() => {});
       if (this.evtSource) {
         this.evtSource.close();
