@@ -17,13 +17,16 @@ type InvitationCard struct {
 	Organiser   string
 	// OrganiserDiffersFrom is the sender's address when it is not the organiser.
 	OrganiserDiffersFrom string
-	DMARCFailed          bool
-	Attendees            []InvitationAttendee
-	MoreAttendees        int
-	Conflicts            []InvitationConflict
-	ConflictsChecked     bool
-	FirstInstanceOnly    bool
-	Calendars            []InvitationCalendar
+	// SenderUnclear is set when the message does not name exactly one sender,
+	// so it cannot be compared with the organiser.
+	SenderUnclear     bool
+	DMARCFailed       bool
+	Attendees         []InvitationAttendee
+	MoreAttendees     int
+	Conflicts         []InvitationConflict
+	ConflictsChecked  bool
+	FirstInstanceOnly bool
+	Calendars         []InvitationCalendar
 	// Status and Notes are message IDs. Status says what the user's calendar
 	// holds for the event; Notes explain why a button is missing.
 	Status string

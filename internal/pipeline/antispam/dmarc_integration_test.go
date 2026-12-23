@@ -181,10 +181,9 @@ func TestDMARCResultRecordedOnStageResult(t *testing.T) {
 	}
 }
 
-// TestDMARCResultEmptyWithoutFromDomain verifies that a message with no
-// parseable From header (so DMARC never evaluates) records "" rather than
-// fabricating a verdict.
-func TestDMARCResultEmptyWithoutFromDomain(t *testing.T) {
+// TestDMARCFailsWithoutFrom verifies that a message without a From header is
+// recorded as a failure and goes to Junk: it names no sender to check.
+func TestDMARCFailsWithoutFrom(t *testing.T) {
 	proc := newDMARCProcessor(t, true)
 	env := &bongov1.QueueEnvelope{
 		Sender:     "x@example.com",
@@ -196,8 +195,8 @@ func TestDMARCResultEmptyWithoutFromDomain(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Process: %v", err)
 	}
-	if result.DmarcResult != "" {
-		t.Errorf("DmarcResult = %q, want empty (DMARC never ran, no From domain)", result.DmarcResult)
+	if result.DmarcResult != "fail" || result.Action != "tag" || env.TargetMailbox != "Junk" {
+		t.Errorf("DmarcResult, Action, TargetMailbox = %q, %q, %q, want fail, tag, Junk", result.DmarcResult, result.Action, env.TargetMailbox)
 	}
 }
 
@@ -231,7 +230,7 @@ func TestApplyDMARC_SignedBouncePassesQuarantinePolicy(t *testing.T) {
 	action, reasons, dmarcResult := proc.applyDMARC(
 		context.Background(),
 		env,
-		"MAILER-DAEMON <postmaster@example.test>", // From header
+		[]byte("From: MAILER-DAEMON <postmaster@example.test>\r\n\r\n"),
 		"example.test", // DKIM signature domain (d=)
 		"pass",         // DKIM verification result
 		"pass",         // action so far (scorer found nothing)
@@ -534,5 +533,61 @@ func TestDMARCFetchCapDoesNotWeakenScorer(t *testing.T) {
 		if res.Action != "quarantine" && res.Action != "reject" {
 			t.Fatalf("fetch_account=%q: action %q, want the scorer's quarantine or reject kept", fetched, res.Action)
 		}
+	}
+}
+
+// TestDMARCFromSpellings sends one spoof of a p=reject domain in the spellings
+// that used to be judged as another domain, or as none. The sender passes SPF
+// for its own domain throughout.
+func TestDMARCFromSpellings(t *testing.T) {
+	tests := []struct {
+		name       string
+		header     string
+		wantAction string
+		wantResult string
+	}{
+		{"aligned", "From: a@attacker.net", "pass", "none"},
+		{"display name names the victim", `From: "ceo@example.com" <a@attacker.net>`, "pass", "none"},
+		{"unquoted comma in the name", "From: Attacker, Inc. <a@attacker.net>", "pass", "none"},
+		{"list, victim first", "From: ceo@example.com, a@attacker.net", "reject", "fail"},
+		{"list, victim last", "From: a@attacker.net, ceo@example.com", "reject", "fail"},
+		{"trailing comma", "From: ceo@example.com,", "reject", "fail"},
+		{"second address in a comment", "From: ceo@example.com (x@attacker.net", "reject", "fail"},
+		{"text after the address", "From: <ceo@example.com> x@attacker.net", "reject", "fail"},
+		{"two fields", "From: a@attacker.net\r\nFrom: ceo@example.com", "reject", "fail"},
+		{"space before the colon", "From: a@attacker.net\r\nFrom : ceo@example.com", "reject", "fail"},
+		{"lower case", "from: ceo@example.com", "reject", "fail"},
+		{"folded", "From:\r\n CEO\r\n <ceo@example.com>", "reject", "fail"},
+		{"no from", "X-Other: 1", "tag", "fail"},
+		{"empty from", "From:", "tag", "fail"},
+		{"no address", "From: The CEO", "tag", "fail"},
+		{"too many domains", "From: a@a.net, a@b.net, a@c.net, a@d.net, a@e.net", "tag", "fail"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			raw := tt.header + "\r\nTo: victim@example.com\r\nMessage-Id: <1@attacker.net>\r\n" +
+				"Date: Mon, 01 Jan 2024 12:00:00 +0000\r\nSubject: hi\r\n\r\nHello.\r\n"
+			for _, enforce := range []bool{true, false} {
+				env := &bongov1.QueueEnvelope{Sender: "a@attacker.net", Recipients: []string{"victim@example.com"}, SpfResult: "pass"}
+				action, _, result := newDMARCProcessor(t, enforce).applyDMARC(context.Background(), env, []byte(raw), "", "", "pass", nil)
+				want := tt.wantAction
+				if !enforce {
+					want = "pass"
+				}
+				if action != want || result != tt.wantResult {
+					t.Errorf("enforce=%v: action, result = %q, %q, want %q, %q", enforce, action, result, want, tt.wantResult)
+				}
+				if junk := env.TargetMailbox == "Junk"; junk != (want == "tag") {
+					t.Errorf("enforce=%v: TargetMailbox = %q for action %q", enforce, env.TargetMailbox, action)
+				}
+			}
+		})
+	}
+}
+
+func TestExtractBasicHeadersAnySpelling(t *testing.T) {
+	_, h := extractBasicHeaders([]byte("from: a@example.com\r\nFROM: b@example.com\r\nMESSAGE-ID: <1@x>\r\n\r\n"))
+	if h["From"] != "a@example.com" || h["Message-Id"] != "<1@x>" {
+		t.Errorf("headers = %v", h)
 	}
 }

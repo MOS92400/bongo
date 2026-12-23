@@ -17,6 +17,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/bongo-project/bongo/internal/imip"
+	"github.com/bongo-project/bongo/internal/mimesafe"
 	"github.com/bongo-project/bongo/internal/store"
 	"github.com/bongo-project/bongo/internal/web/middleware"
 	bongov1 "github.com/bongo-project/bongo/proto/bongo/v1"
@@ -1426,5 +1427,37 @@ func TestAliasOnlyInviteeSendsNothing(t *testing.T) {
 	}
 	if n := len(e.fs.messages()); n != 0 {
 		t.Errorf("%d messages sent, want none", n)
+	}
+}
+
+// A message whose From does not name exactly one sender cannot vouch for the
+// organiser, and the card has to say so rather than show no warning.
+func TestInvitationCardUnclearSender(t *testing.T) {
+	ics := icsOpts{}.build("REQUEST")
+	parsed, _, err := mimesafe.ReadEnvelope([]byte("Content-Type: text/calendar; method=REQUEST\r\n\r\n" + ics))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, tt := range map[string]struct {
+		header        string
+		unclear, warn bool
+	}{
+		"organiser":     {"From: " + imipOrganiser + "\r\n", false, false},
+		"somebody else": {"From: x@attacker.example\r\n", false, true},
+		"no from":       {"", true, false},
+		"list":          {"From: " + imipOrganiser + ", x@attacker.example\r\n", true, false},
+		"two fields":    {"From: " + imipOrganiser + "\r\nFrom : x@attacker.example\r\n", true, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newImipEnv(t)
+			h := &MailHandler{invitations: e.cal}
+			card := h.invitationCard(nil, quotaUser, quotaEmail, "INBOX", 1, parsed, []byte(tt.header+"Subject: s\r\n\r\n"))
+			if card == nil {
+				t.Fatal("no card")
+			}
+			if card.SenderUnclear != tt.unclear || (card.OrganiserDiffersFrom != "") != tt.warn {
+				t.Errorf("SenderUnclear = %v, OrganiserDiffersFrom = %q", card.SenderUnclear, card.OrganiserDiffersFrom)
+			}
+		})
 	}
 }

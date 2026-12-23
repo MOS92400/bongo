@@ -620,3 +620,19 @@ func TestBuildRFC5322WithAttachmentsBackwardCompat(t *testing.T) {
 		t.Errorf("body = %q, want %q", string(body), "Body text")
 	}
 }
+
+// The threading ids are copied from the message being answered. An encoded word
+// there decodes to a line break, which must not start a new header.
+func TestBuildMIMEThreadingHeadersCannotInject(t *testing.T) {
+	const evil = "<a@x>\r\nBcc: victim@example.com\r\nX: <b@x>"
+	raw := buildMIME(mimeParts{from: "a@example.com", to: "b@example.com", messageID: "<m@x>", plain: "hi", inReplyTo: evil, references: "<root@x> " + evil})
+	msg := parseMessage(t, raw)
+	for _, name := range []string{"Bcc", "X", "In-Reply-To"} {
+		if v := msg.Header.Get(name); v != "" {
+			t.Errorf("%s = %q, want none", name, v)
+		}
+	}
+	if got := msg.Header.Get("References"); got != "<root@x> <a@x> <b@x>" {
+		t.Errorf("References = %q", got)
+	}
+}

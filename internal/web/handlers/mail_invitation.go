@@ -3,7 +3,6 @@ package handlers
 import (
 	"fmt"
 	"net/http"
-	"net/mail"
 	"net/url"
 	"strconv"
 
@@ -11,11 +10,11 @@ import (
 	"github.com/jhillyerd/enmime/v2"
 
 	"github.com/bongo-project/bongo/internal/imip"
+	bongomail "github.com/bongo-project/bongo/internal/mail"
 	"github.com/bongo-project/bongo/internal/mimesafe"
 	"github.com/bongo-project/bongo/internal/store"
 	"github.com/bongo-project/bongo/internal/web/middleware"
 	"github.com/bongo-project/bongo/internal/web/templates"
-	bongov1 "github.com/bongo-project/bongo/proto/bongo/v1"
 )
 
 // SetInvitations wires the calendar side of iMIP invitations. nil (the
@@ -26,19 +25,15 @@ func (h *MailHandler) SetInvitations(s invitationService) { h.invitations = s }
 func (h *MailHandler) HasInvitations() bool { return h.invitations != nil }
 
 // inviteFor assembles the calendar side's view of a message, or false when it
-// carries no calendar part.
-func (h *MailHandler) inviteFor(userID, email, mailbox string, uid uint32, env *enmime.Envelope, meta *bongov1.MailMeta) (inviteMessage, bool) {
+// carries no calendar part. raw is the message env was parsed from.
+func (h *MailHandler) inviteFor(userID, email, mailbox string, uid uint32, env *enmime.Envelope, raw []byte) (inviteMessage, bool) {
 	part, ctMethod, ok := imip.FindPart(env)
 	if !ok {
 		return inviteMessage{}, false
 	}
-	from := env.GetHeader("From")
-	if from == "" {
-		from = meta.From
-	}
-	if a, err := mail.ParseAddress(from); err == nil {
-		from = a.Address
-	} else {
+	// Empty when the message does not name exactly one sender; the card says so.
+	from, err := bongomail.StrictFromAddress(raw)
+	if err != nil {
 		from = ""
 	}
 	return inviteMessage{
@@ -49,8 +44,8 @@ func (h *MailHandler) inviteFor(userID, email, mailbox string, uid uint32, env *
 }
 
 // invitationCard asks the calendar side for the card of the open message.
-func (h *MailHandler) invitationCard(r *http.Request, userID, email, mailbox string, uid uint32, env *enmime.Envelope, meta *bongov1.MailMeta) *templates.InvitationCard {
-	msg, ok := h.inviteFor(userID, email, mailbox, uid, env, meta)
+func (h *MailHandler) invitationCard(r *http.Request, userID, email, mailbox string, uid uint32, env *enmime.Envelope, raw []byte) *templates.InvitationCard {
+	msg, ok := h.inviteFor(userID, email, mailbox, uid, env, raw)
 	if !ok {
 		return nil
 	}
@@ -99,7 +94,7 @@ func (h *MailHandler) AnswerInvitation(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Message not found", http.StatusNotFound)
 		return
 	}
-	im, ok := h.inviteFor(userID, email, mailbox, uint32(uid), env, meta)
+	im, ok := h.inviteFor(userID, email, mailbox, uint32(uid), env, raw)
 	if !ok {
 		http.Error(w, "No invitation in this message", http.StatusNotFound)
 		return

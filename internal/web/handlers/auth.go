@@ -164,8 +164,34 @@ type profileAuthenticator interface {
 
 var _ profileAuthenticator = (*auth.LocalAuth)(nil)
 
+// loginFormMaxBytes caps the body of the login forms: an address, a password
+// or a code.
+const loginFormMaxBytes = 16 << 10
+
+// parseLoginForm reads the body of a form that anyone can post without signing
+// in, and answers the request itself when it returns false. Only a url-encoded
+// body is parsed. FormValue alone would also take a multipart one, holding up
+// to 32 MB in memory and writing the rest to temporary files that nothing
+// removes (see removeUploadTemp).
+func parseLoginForm(w http.ResponseWriter, r *http.Request) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, loginFormMaxBytes)
+	if err := r.ParseForm(); err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			http.Error(w, "Request too large", http.StatusRequestEntityTooLarge)
+			return false
+		}
+		http.Error(w, "Bad request", http.StatusBadRequest)
+		return false
+	}
+	return true
+}
+
 // Login processes the login form.
 func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
+	if !parseLoginForm(w, r) {
+		return
+	}
 	email := r.FormValue("email")
 	password := r.FormValue("password")
 	remember := r.FormValue("remember") == "1"
@@ -289,6 +315,9 @@ func (h *AuthHandler) TwoFactorVerify(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if !parseLoginForm(w, r) {
+		return
+	}
 	ip := middleware.ClientIP(r)
 	code := r.FormValue("code")
 

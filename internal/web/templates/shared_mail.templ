@@ -100,7 +100,7 @@ templ SharedMailboxContent(view SharedFolderView, counts ListCounts, messages []
 					<div class="msg-main">
 						<div class="msg-line">
 							<span class="msg-from">
-								<a href={ templ.SafeURL(fmt.Sprintf("%s/%d", view.BaseURL(), msg.UID)) } hx-get={ fmt.Sprintf("%s/%d", view.BaseURL(), msg.UID) } hx-target="#main-content" hx-push-url="true">{ msg.From }</a>
+								<a href={ templ.SafeURL(fmt.Sprintf("%s/%d", view.BaseURL(), msg.UID)) } hx-get={ fmt.Sprintf("%s/%d", view.BaseURL(), msg.UID) } hx-target="#main-content" hx-push-url="true">{ senderText(ctx, msg.From) }</a>
 							</span>
 							<span class="msg-date">{ formatDate(msg.Date) }</span>
 						</div>
@@ -172,7 +172,7 @@ templ SharedMessageContent(p SharedMessagePage) {
 			<div class="msg-card">
 				<div class="msg-sender-bar">
 					<div class="msg-sender-id">
-						<div class="msg-sender-line"><span class="msg-sender">{ msg.From }</span></div>
+						<div class="msg-sender-line"><span class="msg-sender">{ senderText(ctx, msg.From) }</span></div>
 						<div class="msg-recipients">{ t(ctx, "mail.to") }: { joinStrings(msg.To) }</div>
 					</div>
 					<div class="msg-sender-actions">

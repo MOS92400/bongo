@@ -1,6 +1,8 @@
 package authlimit
 
 import (
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -195,5 +197,35 @@ func TestSucceedIsScopedToAccount(t *testing.T) {
 	l.Succeed(ip, "bob") // bob has no failures: nothing to forgive
 	if !l.Fail(ip, "carol") {
 		t.Fatal("success under another account must not forgive alice's failures")
+	}
+}
+
+// Whatever a client types as the account name, a key has a fixed size.
+func TestAccountNameDoesNotSizeTheKey(t *testing.T) {
+	if n := len(pairKey("192.0.2.1", strings.Repeat("a", 10<<20))); n > 100 {
+		t.Errorf("key is %d bytes", n)
+	}
+}
+
+func TestEntriesAreCapped(t *testing.T) {
+	l := New(2, time.Minute)
+	l.Record("blocked")
+	l.Record("blocked")
+	for i := range maxEntries + maxEntries/5 {
+		l.Record(strconv.Itoa(i))
+	}
+	if n := len(l.entries); n > maxEntries {
+		t.Errorf("holds %d entries, limit %d", n, maxEntries)
+	}
+	if !l.Blocked("blocked") {
+		t.Error("a flood of other keys unblocked a blocked one")
+	}
+	// Blocked keys only: they give way too.
+	l = New(1, time.Minute)
+	for i := range maxEntries + 1 {
+		l.Record(strconv.Itoa(i))
+	}
+	if n := len(l.entries); n > maxEntries {
+		t.Errorf("holds %d blocked entries, limit %d", n, maxEntries)
 	}
 }

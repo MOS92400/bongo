@@ -1711,26 +1711,6 @@ func sanitizeUTF8(s string) string {
 	return strings.ToValidUTF8(s, "\uFFFD")
 }
 
-// SanitizeMailMeta ensures all string fields in a MailMeta contain valid UTF-8.
-// Email headers may contain non-UTF-8 bytes (e.g. Latin-1, raw 8-bit data)
-// which cause proto.Marshal to fail.
-func SanitizeMailMeta(meta *bongov1.MailMeta) {
-	meta.Subject = sanitizeUTF8(meta.Subject)
-	meta.From = sanitizeUTF8(meta.From)
-	meta.MessageId = sanitizeUTF8(meta.MessageId)
-	meta.InReplyTo = sanitizeUTF8(meta.InReplyTo)
-	meta.References = sanitizeUTF8(meta.References)
-	meta.ReplyTo = sanitizeUTF8(meta.ReplyTo)
-	meta.ListId = sanitizeUTF8(meta.ListId)
-	meta.ListPost = sanitizeUTF8(meta.ListPost)
-	for i, addr := range meta.To {
-		meta.To[i] = sanitizeUTF8(addr)
-	}
-	for i, addr := range meta.Cc {
-		meta.Cc[i] = sanitizeUTF8(addr)
-	}
-}
-
 // StoreMailMeta writes a MailMeta record for a user via Raft.
 func (ms *MailboxStore) StoreMailMeta(userID string, meta *bongov1.MailMeta) error {
 	SanitizeMailMeta(meta)

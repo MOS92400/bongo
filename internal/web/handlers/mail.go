@@ -607,7 +607,7 @@ func (h *MailHandler) ShowMessage(w http.ResponseWriter, r *http.Request) {
 	env, raw := h.applyEnvelopeBody(&detail, meta)
 	h.applySMIME(r.Context(), &detail, env, raw, meta, userID, msg.MailGuid)
 	if env != nil && h.invitations != nil {
-		detail.Invitation = h.invitationCard(r, userID, email, mailbox, msg.Uid, env, meta)
+		detail.Invitation = h.invitationCard(r, userID, email, mailbox, msg.Uid, env, raw)
 		if detail.Invitation != nil {
 			h.hideCardPart(&detail, env)
 		}

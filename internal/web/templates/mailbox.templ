@@ -323,7 +323,7 @@ templ MessageRows(messages []MessageSummary, mailbox string, view *store.HeaderV
 				<div class="msg-line">
 					<span class="msg-from">
 						@msgRowLink(rowActionMailbox(msg, mailbox, view), msg.UID) {
-							{ msg.From }
+							{ senderText(ctx, msg.From) }
 						}
 					</span>
 					if isSearchList(mailbox) {
@@ -404,7 +404,7 @@ templ ThreadChildren(children []ThreadChild, mailbox string) {
 		<div class={ "msg-row", "thread-child", threadDepthClass(child.Depth) }>
 			<span class="msg-from">
 				<span class="thread-reply-arrow">&#8627;</span>
-				{ child.From }
+				{ senderText(ctx, child.From) }
 			</span>
 			<span class="msg-subject">{ subjectText(ctx, child.Subject) }</span>
 			<span class="msg-date">{ formatDate(child.Date) }</span>

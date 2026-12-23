@@ -158,3 +158,53 @@ func TestGetThreadRoot(t *testing.T) {
 		t.Errorf("root of m2: got %s, want m1", root2)
 	}
 }
+
+// The threading headers are the senders' own, so a thread can loop or fan out.
+// A loop used to overflow the stack, which ends the process.
+func TestBuildThread_HostileHeaders(t *testing.T) {
+	msg := func(guid, id, parent string) *bongov1.MailMeta {
+		return &bongov1.MailMeta{Guid: guid, MessageId: id, InReplyTo: parent}
+	}
+	var sharedIDs, chain []*bongov1.MailMeta
+	for i := range 40 {
+		for _, half := range []string{"a", "b"} {
+			sharedIDs = append(sharedIDs, msg(fmt.Sprintf("m%d%s", i, half), fmt.Sprintf("<%d@x>", i), fmt.Sprintf("<%d@x>", i-1)))
+		}
+	}
+	for i := range maxThreadDepth + 50 {
+		chain = append(chain, msg(fmt.Sprintf("m%d", i), fmt.Sprintf("<%d@x>", i), fmt.Sprintf("<%d@x>", i-1)))
+	}
+	tests := []struct {
+		name  string
+		start string
+		msgs  []*bongov1.MailMeta
+		want  int
+	}{
+		{"names itself", "m1", []*bongov1.MailMeta{msg("m1", "<1@x>", "<1@x>")}, 1},
+		{"two name each other", "m1", []*bongov1.MailMeta{msg("m1", "<1@x>", "<2@x>"), msg("m2", "<2@x>", "<1@x>")}, 2},
+		{"loop below a reply", "m3", []*bongov1.MailMeta{msg("m1", "<1@x>", "<2@x>"), msg("m2", "<2@x>", "<1@x>"), msg("m3", "<3@x>", "<1@x>")}, 3},
+		// Without the seen set this visits 2^40 nodes. One copy of the root is
+		// not anybody's child.
+		{"shared message ids", "m39a", sharedIDs, 79},
+		{"deeper than the limit", "m0", chain, maxThreadDepth + 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ps, err := NewPebbleStore(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer ps.Close()
+			for _, m := range tt.msgs {
+				storeTestMail(t, ps, "u1", m)
+			}
+			got, err := NewThreadStore(ps, nil).BuildThread("u1", tt.start)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Count != tt.want {
+				t.Errorf("Count = %d, want %d", got.Count, tt.want)
+			}
+		})
+	}
+}

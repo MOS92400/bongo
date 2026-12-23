@@ -131,6 +131,9 @@ func (h *AuthHandler) CertificateLogin(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	if !parseLoginForm(w, r) {
+		return
+	}
 	email := r.FormValue("email")
 	remember := r.FormValue("remember") == "1"
 	ip := middleware.ClientIP(r)

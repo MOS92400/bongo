@@ -108,14 +108,15 @@ var ErrAmbiguousFrom = errors.New("the From header does not hold exactly one add
 
 // StrictFromAddress returns the single address of the From header of rawMsg,
 // or ErrAmbiguousFrom (or a header parse error) when the header is repeated,
-// holds a list, or does not parse. The address is not case-folded.
+// holds a list, or does not parse. Repeated counts every spelling a mail client
+// may read as From ("From :" too), not only those net/mail knows. The address is not case-folded.
 func StrictFromAddress(rawMsg []byte) (string, error) {
 	msg, err := netmail.ReadMessage(bytes.NewReader(rawMsg))
 	if err != nil {
 		return "", fmt.Errorf("parsing message headers: %w", err)
 	}
 	values := msg.Header["From"]
-	if len(values) != 1 {
+	if len(values) != 1 || len(FromFields(rawMsg)) != 1 {
 		return "", ErrAmbiguousFrom
 	}
 	list, err := netmail.ParseAddressList(values[0])
