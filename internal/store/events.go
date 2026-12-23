@@ -152,13 +152,21 @@ func (s *EventStore) Delete(userID, guid string) error {
 // ListByDateRange returns events for a user within a time range,
 // optionally filtered by calendar ID. Recurring events are expanded.
 func (s *EventStore) ListByDateRange(userID string, start, end int64, calendarID string) ([]*bongov1.Event, error) {
+	events, _, err := s.ListByDateRangeChecked(userID, start, end, calendarID)
+	return events, err
+}
+
+// ListByDateRangeChecked is ListByDateRange for a caller that must not miss
+// an occurrence. It also returns the series that are over the expander's
+// limits (ErrRecurrenceLimit), as stored: the listing holds at most the base
+// occurrence of each, so it says nothing about their later occurrences.
+func (s *EventStore) ListByDateRangeChecked(userID string, start, end int64, calendarID string) (events, refused []*bongov1.Event, err error) {
 	iter, err := s.pebble.PrefixScan(eventPrefix(userID))
 	if err != nil {
-		return nil, fmt.Errorf("scanning events: %w", err)
+		return nil, nil, fmt.Errorf("scanning events: %w", err)
 	}
 	defer iter.Close()
 
-	var events []*bongov1.Event
 	for iter.Next() {
 		val, err := iter.Value()
 		if err != nil {
@@ -182,15 +190,20 @@ func (s *EventStore) ListByDateRange(userID string, start, end int64, calendarID
 		// with no error to the user and no log line, so it read as data loss.
 		// Showing the single base occurrence is wrong about the repeats but
 		// keeps the event, its time and its title visible, which is the far
-		// better failure.
+		// better failure. A series over the expander's limits is shown the
+		// same way.
 		if event.Rrule != "" {
 			expanded, err := ExpandRecurrence(&event, start, end)
 			if err == nil {
 				events = append(events, expanded...)
 				continue
 			}
+			if errors.Is(err, ErrRecurrenceLimit) {
+				refused = append(refused, &event)
+			}
+			// The rule is logged up to the length the expander reads.
 			s.warn("calendar: recurrence rule did not parse, showing base occurrence only",
-				"event", event.Guid, "rrule", event.Rrule, "error", err)
+				"event", event.Guid, "rrule", event.Rrule[:min(len(event.Rrule), maxRuleLen)], "error", err)
 		}
 
 		// Check time range overlap: event overlaps range if event.start < range.end AND event.end > range.start.
@@ -203,7 +216,7 @@ func (s *EventStore) ListByDateRange(userID string, start, end int64, calendarID
 		return events[i].StartTime < events[j].StartTime
 	})
 
-	return events, nil
+	return events, refused, nil
 }
 
 // ListAll returns events for a user with pagination.

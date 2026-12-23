@@ -25,7 +25,17 @@ func InstancesBefore(event *bongov1.Event, slot time.Time) (int, error) {
 	if !slot.After(first) {
 		return 0, nil
 	}
-	return len(s.rule.Between(first, slot.Add(-time.Second).In(s.loc), true)), nil
+	n := 0
+	err = s.walk(slot.Add(-time.Second), func(occ time.Time) bool {
+		if !occ.Before(first) {
+			n++
+		}
+		return true
+	})
+	if err != nil {
+		return 0, err
+	}
+	return n, nil
 }
 
 // VisibleInstancesBefore counts the instances that start before slot and are
@@ -46,14 +56,18 @@ func VisibleInstancesBefore(event *bongov1.Event, slot time.Time) (int, error) {
 		return 0, nil
 	}
 	n := 0
-	for _, occ := range s.rule.Between(first, slot.Add(-time.Second).In(s.loc), true) {
-		if s.excluded(occ) {
-			continue
+	err = s.walk(slot.Add(-time.Second), func(occ time.Time) bool {
+		if occ.Before(first) || s.excluded(occ) {
+			return true
 		}
 		if o, ok := s.overrides[s.key(occ)]; ok && o.cancelled {
-			continue
+			return true
 		}
 		n++
+		return true
+	})
+	if err != nil {
+		return 0, err
 	}
 	return n, nil
 }

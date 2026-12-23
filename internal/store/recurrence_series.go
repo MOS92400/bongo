@@ -36,8 +36,7 @@ func (sr *Series) Exceptions() (cancelled, overridden []string) {
 	s := sr.set
 	seen := map[string]bool{}
 	addCancelled := func(key int64) {
-		t := time.Unix(key, 0).In(s.loc)
-		if len(s.rule.Between(t, t, true)) == 0 {
+		if !s.onRule(time.Unix(key, 0).In(s.loc)) {
 			return
 		}
 		if rid := s.recurrenceID(key); !seen[rid] {
@@ -48,15 +47,31 @@ func (sr *Series) Exceptions() (cancelled, overridden []string) {
 	for key := range s.exInstants {
 		addCancelled(key)
 	}
+	// The occurrences on the excluded days, each after its midnight, found
+	// in one walk to the end of the last of the days. A day the walk does
+	// not reach is left out, like an EXDATE off the rule.
+	starts := map[string]time.Time{}
+	var last time.Time
 	for day := range s.exDays {
 		d, err := time.ParseInLocation("20060102", day, s.loc)
 		if err != nil {
 			continue
 		}
-		for _, occ := range s.rule.Between(d, d.AddDate(0, 0, 1), false) {
-			if occ.In(s.loc).Format("20060102") == day {
-				addCancelled(s.key(occ))
+		starts[day] = d
+		if next := d.AddDate(0, 0, 1); next.After(last) {
+			last = next
+		}
+	}
+	if len(starts) > 0 {
+		var keys []int64
+		_ = s.walk(last, func(occ time.Time) bool {
+			if d, ok := starts[occ.In(s.loc).Format("20060102")]; ok && occ.After(d) {
+				keys = append(keys, s.key(occ))
 			}
+			return true
+		})
+		for _, key := range keys {
+			addCancelled(key)
 		}
 	}
 	for key, o := range s.overrides {
@@ -92,7 +107,7 @@ func (sr *Series) Occurrence(rid string) (plain, effective *bongov1.Event) {
 	}
 	key := s.key(t)
 	at := t.In(s.loc)
-	onRule := len(s.rule.Between(at, at, true)) > 0
+	onRule := s.onRule(at)
 	if onRule {
 		plain = s.instance(key, t.Unix(), t.Unix()+s.duration)
 	}

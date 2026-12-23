@@ -715,6 +715,42 @@ func TestAgendaDateOnlyTaskKeepsItsDateWestOfUTC(t *testing.T) {
 	}
 }
 
+// A recurring task whose series the expander refuses is listed as the task
+// itself, on its own due day: it is neither dropped from the agenda nor
+// expanded without bound. The first rule never recurs, which kept the rule
+// library in a loop; the second recurs two million times in the window.
+func TestAgendaListsATaskWhoseSeriesIsRefused(t *testing.T) {
+	for _, rule := range []string{"FREQ=HOURLY;INTERVAL=2;BYHOUR=2", "FREQ=SECONDLY"} {
+		t.Run(rule, func(t *testing.T) {
+			task := &bongov1.Task{
+				Guid: "r", Summary: "repeats", Due: time.Date(2026, 6, 21, 9, 0, 0, 0, time.UTC).Unix(),
+				IcalRaw: []byte("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VTODO\r\nUID:r\r\nDUE:20260621T090000Z\r\nRRULE:" + rule + "\r\nEND:VTODO\r\nEND:VCALENDAR\r\n"),
+			}
+			type listed struct {
+				days, items int
+				date        string
+			}
+			done := make(chan listed, 1)
+			go func() {
+				days := buildAgenda(time.Date(2026, 6, 15, 0, 0, 0, 0, time.UTC), 30, nil, []*bongov1.Task{task}, nil, time.UTC, time.Time{})
+				l := listed{days: len(days)}
+				if len(days) > 0 {
+					l.items, l.date = len(days[0].Items), days[0].Date.Format("2006-01-02")
+				}
+				done <- l
+			}()
+			select {
+			case got := <-done:
+				if got != (listed{days: 1, items: 1, date: "2026-06-21"}) {
+					t.Errorf("agenda = %+v, want the task alone on 2026-06-21", got)
+				}
+			case <-time.After(30 * time.Second):
+				t.Fatal("the agenda was not built within 30s")
+			}
+		})
+	}
+}
+
 func TestTasksPagesCarryCSRFOnEveryForm(t *testing.T) {
 	e := newTaskEnv(t)
 	e.seed(t, &bongov1.Task{Guid: "open1", Summary: "open"})
