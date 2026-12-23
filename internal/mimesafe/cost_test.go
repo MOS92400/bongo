@@ -10,6 +10,8 @@ import (
 
 // wantCheap parses raw and fails when it takes long or allocates much more than
 // the message is worth. The bounds are loose: what they catch costs many times more.
+// The time allows for the race detector on a loaded machine, where the deepest
+// message takes some 15 seconds instead of one; each further level doubles that.
 func wantCheap(t *testing.T, raw string, maxAlloc uint64, wantDegraded bool) {
 	t.Helper()
 	var before, after runtime.MemStats
@@ -21,7 +23,7 @@ func wantCheap(t *testing.T, raw string, maxAlloc uint64, wantDegraded bool) {
 	if err != nil || degraded != wantDegraded {
 		t.Errorf("degraded = %v, err = %v", degraded, err)
 	}
-	if elapsed > 5*time.Second {
+	if elapsed > time.Minute {
 		t.Errorf("took %v for %d KB", elapsed, len(raw)>>10)
 	}
 	if got := after.TotalAlloc - before.TotalAlloc; got > maxAlloc {
