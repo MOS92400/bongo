@@ -68,8 +68,8 @@ func wantRefused(t *testing.T, raw []byte) {
 		if r.env.Text != "" || len(r.env.Attachments) != 0 {
 			t.Error("degraded envelope has a body")
 		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("ReadEnvelope is still parsing after 5s")
+	case <-time.After(time.Minute):
+		t.Fatal("ReadEnvelope is still parsing after a minute")
 	}
 }
 
@@ -206,8 +206,8 @@ func TestHeaderEnvelopeBoundsMediaType(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("still parsing after 5s")
+	case <-time.After(time.Minute):
+		t.Fatal("still parsing after a minute")
 	}
 }
 

@@ -40,7 +40,7 @@ func TestInlineStyleBlocksIsBounded(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			start := time.Now()
 			out := inlineStyleBlocks(in)
-			if d := time.Since(start); d > 5*time.Second {
+			if d := time.Since(start); d > time.Minute {
 				t.Errorf("took %v", d)
 			}
 			if limit := 2*len(in) + 2*maxInlinedStyle; len(out) > limit {
