@@ -49,7 +49,8 @@ type inviteMessage struct {
 	// of its Content-Type.
 	Part     []byte
 	CTMethod string
-	// From is the bare address of the header From.
+	// From is the bare address of the header From, empty when the message does
+	// not name exactly one.
 	From string
 	// AuthResults are the Authentication-Results header values of the stored
 	// message.
@@ -542,7 +543,11 @@ func (h *CalendarHandler) InvitationCard(r *http.Request, msg inviteMessage) *te
 		ReplyFailed:          r != nil && r.URL.Query().Get("ir") == "failed",
 		OrganiserDiffersFrom: "",
 	}
-	if from := cleanDisplay(msg.From, maxCardWhere, false); from != "" && !strings.EqualFold(from, inv.Organizer) {
+	from := cleanDisplay(msg.From, maxCardWhere, false)
+	switch {
+	case from == "":
+		c.SenderUnclear = true
+	case !strings.EqualFold(from, inv.Organizer):
 		c.OrganiserDiffersFrom = from
 	}
 	for i, a := range ev.Attendees {

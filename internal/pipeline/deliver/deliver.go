@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"mime"
 	"net/mail"
 	"slices"
 	"strings"
@@ -488,7 +489,13 @@ func (p *DeliverProcessor) Process(ctx context.Context, env *bongov1.QueueEnvelo
 	// Extract headers.
 	subject := ""
 	messageID := ""
-	headerFrom := env.Sender
+	// The From as the message states it, empty when it states none. The
+	// envelope sender is no substitute: nobody has verified it, and shown as
+	// the sender it would look as if it had been.
+	headerFrom := ""
+	if from := bongomail.FromFields(raw); len(from) > 0 {
+		headerFrom = decodeHeaderWords(from[0])
+	}
 	inReplyTo := ""
 	references := ""
 	var replyToHdr, listID, listPost string
@@ -1579,4 +1586,13 @@ func addressDomain(addr string) string {
 func senderAuthenticated(env *bongov1.QueueEnvelope) bool {
 	return strings.EqualFold(env.GetSpfResult(), "pass") ||
 		env.GetAuthUserId() != ""
+}
+
+// decodeHeaderWords decodes the RFC 2047 words of a raw header value, or returns
+// it as it is when they do not decode.
+func decodeHeaderWords(raw string) string {
+	if dec, err := new(mime.WordDecoder).DecodeHeader(raw); err == nil {
+		return dec
+	}
+	return raw
 }

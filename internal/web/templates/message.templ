@@ -246,7 +246,7 @@ templ senderBar(msg MessageDetail, mailboxes []MailboxInfo, opts viewOpts) {
 		<span class={ "msg-avatar", "avatar-tint", avatarClass(name, addr) } aria-hidden="true">{ avatarInitials(name, addr) }</span>
 		<div class="msg-sender-id">
 			<div class="msg-sender-line">
-				<span class="msg-sender">{ name }</span>
+				<span class="msg-sender">{ senderText(ctx, name) }</span>
 				if addr != "" && addr != name {
 					<span class="msg-sender-email">&lt;{ addr }&gt;</span>
 				}

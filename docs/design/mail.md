@@ -61,3 +61,27 @@ Accepted limitation: any other label whose bytes all decode is trusted even when
 - A nested `text/plain` or `text/html` part with a `boundary` parameter is text, not a multipart. `Check` still counts inside it, which over-counts. A file named inside such a part is no longer an attachment to Bongo, and the attachment policy, whose own walker never looked there, no longer sees it through the parser cross-check.
 - Repeated media-type parameters are matched by exact name, ignoring case, not by substring: a `name`, `charset` or `boundary` after `filename`, `xcharset` or `xboundary` is now read, and a name repeated in another case no longer fails the whole message.
 - enmime has its own part limit, which `readParts` sets to `MaxParts`. Its error texts now quote message input; do not log them.
+
+## Who a message is from (`internal/mail/from.go`)
+
+- The checks read the From from the raw header block (`mail.FromFields`), not from a
+  parser. The MIME parser, net/mail and mail clients disagree on spellings such as
+  `From :`, so a check that asks one of them can judge another address than the one shown.
+- DMARC is evaluated for every domain the From names (`mail.FromDomains`), also when the
+  field does not parse as an address list. The result is a pass only when every domain
+  passes, and the strictest disposition applies.
+- A message without a readable From, or naming more than four domains, is `dmarc=fail`
+  and goes to Junk when DMARC is enforced.
+- `mail.StrictFromAddress` is the only way to say "this message is from X". It wants
+  exactly one From field, in any spelling, with exactly one address.
+- The envelope sender is never stored as `MailMeta.from`. The web shows "(no sender)".
+
+## Limits on stored headers (`internal/store/mailmeta_limits.go`)
+
+- `MailMeta` is written through the Raft log once for every recipient and copy, so
+  `store.SanitizeMailMeta` bounds every header value in it and removes control
+  characters: an encoded word can decode to a line break. The blob keeps the full headers.
+- Records written before v0.22.1 can still hold such values, so a writer of headers does
+  not trust them: reply headers go through `mail.CleanMsgID` and `mail.CleanReferences`.
+- Threads (`internal/store/threads.go`) follow ids the senders chose. Loops and shared
+  message ids are normal input there: each message appears once and the depth is bounded.

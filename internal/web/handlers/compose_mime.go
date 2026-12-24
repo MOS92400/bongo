@@ -305,11 +305,12 @@ func buildMIME(p mimeParts) []byte {
 	fmt.Fprintf(&buf, "Subject: %s\r\n", subject)
 	fmt.Fprintf(&buf, "Date: %s\r\n", time.Now().Format(time.RFC1123Z))
 	fmt.Fprintf(&buf, "Message-ID: %s\r\n", p.messageID)
-	if p.inReplyTo != "" {
-		fmt.Fprintf(&buf, "In-Reply-To: %s\r\n", p.inReplyTo)
+	// The ids come from the message being answered, so from its sender.
+	if id := mail.CleanMsgID(p.inReplyTo); id != "" {
+		fmt.Fprintf(&buf, "In-Reply-To: %s\r\n", id)
 	}
-	if p.references != "" {
-		fmt.Fprintf(&buf, "References: %s\r\n", p.references)
+	if refs := mail.CleanReferences(p.references); refs != "" {
+		fmt.Fprintf(&buf, "References: %s\r\n", refs)
 	}
 	buf.WriteString("MIME-Version: 1.0\r\n")
 

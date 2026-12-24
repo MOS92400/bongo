@@ -62,6 +62,7 @@ func TestDeliverCalendarReplyTrust(t *testing.T) {
 		{name: "discard normal", dmarc: "pass", discard: true, wantCalls: 0},
 		{name: "skip local copy", dmarc: "pass", skipLocal: true, wantCalls: 0},
 		{name: "two from headers", raw: "From: a@example.org\r\n" + replyMessage(from), dmarc: "pass", wantCalls: 0},
+		{name: "second from with a space before the colon", raw: "From : a@example.org\r\n" + replyMessage(from), dmarc: "pass", wantCalls: 0},
 		{name: "no applier wired", dmarc: "pass", noApplier: true, wantCalls: 0},
 	}
 	for _, tt := range tests {

@@ -20,6 +20,9 @@ templ invitationCard(c *InvitationCard) {
 		if c.DMARCFailed {
 			@FlashMessage(t(ctx, "invite.dmarcWarning"), "warning")
 		}
+		if c.SenderUnclear {
+			@FlashMessage(t(ctx, "invite.senderUnclear"), "warning")
+		}
 		if c.OrganiserDiffersFrom != "" {
 			@FlashMessage(fmt.Sprintf(t(ctx, "invite.senderDiffers"), c.OrganiserDiffersFrom), "warning")
 		}

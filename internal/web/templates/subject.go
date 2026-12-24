@@ -10,3 +10,12 @@ func subjectText(ctx context.Context, subject string) string {
 	}
 	return subject
 }
+
+// senderText is the sender shown in a message list: the stored From, or the
+// localised "no sender" label when the message states none.
+func senderText(ctx context.Context, from string) string {
+	if from == "" {
+		return t(ctx, "mail.noSender")
+	}
+	return from
+}

@@ -98,7 +98,7 @@ func (s *ThreadStore) BuildThread(userID, mailGUID string) (*ThreadSummary, erro
 	}
 
 	var allNodes []*ThreadNode
-	rootNode := buildNode(root, childIndex, 0, &allNodes)
+	rootNode := buildNode(root, childIndex, 0, make(map[string]bool, len(guidToMeta)), &allNodes)
 
 	return &ThreadSummary{
 		Root:     rootNode,
@@ -107,8 +107,17 @@ func (s *ThreadStore) BuildThread(userID, mailGUID string) (*ThreadSummary, erro
 	}, nil
 }
 
-// buildNode recursively builds a ThreadNode tree.
-func buildNode(meta *bongov1.MailMeta, childIndex map[string][]*bongov1.MailMeta, depth int, allNodes *[]*ThreadNode) *ThreadNode {
+// maxThreadDepth bounds the depth of a thread tree; replies nested deeper are
+// left out of it.
+const maxThreadDepth = 1000
+
+// buildNode recursively builds a ThreadNode tree. The headers it follows are
+// the senders' own: a message can name itself or a later one as its parent, and
+// several can share one Message-ID. seen holds the GUIDs already in the tree,
+// so each message appears once and the walk ends. Without it a loop overflows
+// the stack, which stops the process.
+func buildNode(meta *bongov1.MailMeta, childIndex map[string][]*bongov1.MailMeta, depth int, seen map[string]bool, allNodes *[]*ThreadNode) *ThreadNode {
+	seen[meta.Guid] = true
 	node := &ThreadNode{
 		GUID:       meta.Guid,
 		MessageID:  meta.MessageId,
@@ -121,13 +130,19 @@ func buildNode(meta *bongov1.MailMeta, childIndex map[string][]*bongov1.MailMeta
 	}
 	*allNodes = append(*allNodes, node)
 
+	if depth >= maxThreadDepth {
+		return node
+	}
 	children := childIndex[meta.MessageId]
 	sort.Slice(children, func(i, j int) bool {
 		return children[i].ReceivedAt < children[j].ReceivedAt
 	})
 
 	for _, child := range children {
-		childNode := buildNode(child, childIndex, depth+1, allNodes)
+		if seen[child.Guid] {
+			continue
+		}
+		childNode := buildNode(child, childIndex, depth+1, seen, allNodes)
 		node.Children = append(node.Children, childNode)
 	}
 

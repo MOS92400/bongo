@@ -8,7 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
-	netmail "net/mail"
+	"net/textproto"
 	"strings"
 	"sync"
 	"time"
@@ -367,12 +367,12 @@ func (p *BuiltinProcessor) Process(ctx context.Context, env *bongov1.QueueEnvelo
 	var dmarcResult string
 	if p.dmarc != nil {
 		bypass := trusted
-		if trusted && !p.trustedFromAuthorised(env, headers["From"]) {
+		if trusted && !p.trustedFromAuthorised(env, raw) {
 			bypass = false
 			reasons = append(reasons, "trusted_from_unauthorised")
 		}
 		if !bypass {
-			action, reasons, dmarcResult = p.applyDMARC(ctx, env, headers["From"], dkimDomain, dkimResult, action, reasons)
+			action, reasons, dmarcResult = p.applyDMARC(ctx, env, raw, dkimDomain, dkimResult, action, reasons)
 		}
 	}
 
@@ -507,27 +507,47 @@ func (p *BuiltinProcessor) applyDNSBL(ctx context.Context, env *bongov1.QueueEnv
 // the action when the From domain's policy is violated. It returns the
 // (possibly escalated) action, the reason list (with a dmarc reason appended
 // when the policy caused an escalation), and the DMARC verdict itself
-// ("pass", "fail", "none", or "" when DMARC did not run for this message —
-// no From domain, or p.dmarc is nil). The verdict is computed and returned
+// ("pass", "fail" or "none"; Process records "" when DMARC did not run for the
+// message). The verdict is computed and returned
 // before the enforce-mode check below, so it reflects what DMARC actually
 // found even when enforcement is disabled (monitor-only mode).
-func (p *BuiltinProcessor) applyDMARC(ctx context.Context, env *bongov1.QueueEnvelope, fromHeader, dkimDomain, dkimResult, action string, reasons []string) (string, []string, string) {
-	fromDomain := mail.FromHeaderDomain(fromHeader)
-	if fromDomain == "" {
-		return action, reasons, ""
+//
+// The From is read from the raw header block (mail.FromDomains), so no parser
+// quirk can hide the address a reader sees. A message naming several domains
+// passes only when every one of them passes, and the strictest disposition
+// applies (RFC 7489 section 6.6.1). One without a readable From has no domain
+// to ask for a policy; it counts as a failure and goes to Junk.
+func (p *BuiltinProcessor) applyDMARC(ctx context.Context, env *bongov1.QueueEnvelope, raw []byte, dkimDomain, dkimResult, action string, reasons []string) (string, []string, string) {
+	fromDomains, ok := mail.FromDomains(raw)
+	if !ok {
+		p.logger.Debug("dmarc: no usable From header", "enforce", p.dmarcEnforce)
+		if p.dmarcEnforce && actionSeverity("tag") > actionSeverity(action) {
+			action = "tag"
+			reasons = append(reasons, "from_invalid")
+			env.TargetMailbox = "Junk"
+		}
+		return action, reasons, "fail"
 	}
+
 	spfDomain := mail.FromHeaderDomain(env.GetSender())
-	res := p.dmarc.Evaluate(ctx, fromDomain, spfDomain, env.GetSpfResult(), dkimDomain, dkimResult)
-
-	dmarcResult := "fail"
-	switch {
-	case !res.RecordFound:
-		dmarcResult = "none"
-	case res.Pass:
-		dmarcResult = "pass"
+	var res mail.DMARCResult
+	var fromDomain string
+	dmarcResult := "pass"
+	for _, d := range fromDomains {
+		r := p.dmarc.Evaluate(ctx, d, spfDomain, env.GetSpfResult(), dkimDomain, dkimResult)
+		switch {
+		case !r.RecordFound:
+			if dmarcResult == "pass" {
+				dmarcResult = "none"
+			}
+		case !r.Pass:
+			if dmarcResult != "fail" || dispositionRank(r.Disposition) > dispositionRank(res.Disposition) {
+				res, fromDomain = r, d
+			}
+			dmarcResult = "fail"
+		}
 	}
-
-	if !res.RecordFound || res.Pass {
+	if dmarcResult != "fail" {
 		return action, reasons, dmarcResult
 	}
 
@@ -578,6 +598,18 @@ func (p *BuiltinProcessor) applyDMARC(ctx context.Context, env *bongov1.QueueEnv
 	return action, reasons, dmarcResult
 }
 
+// dispositionRank orders DMARC dispositions by strictness.
+func dispositionRank(disposition string) int {
+	switch disposition {
+	case mail.DMARCReject:
+		return 2
+	case mail.DMARCQuarantine:
+		return 1
+	default:
+		return 0
+	}
+}
+
 // actionSeverity orders pipeline actions so DMARC can escalate but never weaken
 // the scorer's decision. reject/quarantine both hold the message out of the
 // inbox and rank highest.
@@ -607,7 +639,11 @@ func extractBasicHeaders(raw []byte) (subject string, headers map[string]string)
 			return
 		}
 		v := strings.TrimSpace(currentVal)
-		headers[currentKey] = v
+		// Callers look the names up in their canonical spelling, and the
+		// first field of a name is the one the MIME parser returns.
+		if key := textproto.CanonicalMIMEHeaderKey(currentKey); headers[key] == "" {
+			headers[key] = v
+		}
 		if strings.EqualFold(currentKey, "Subject") {
 			subject = v
 		}
@@ -655,7 +691,7 @@ func extractBasicHeaders(raw []byte) (subject string, headers map[string]string)
 // External backends (rspamd, spamassassin) composed via CompositeProcessor do
 // not evaluate DMARC at all; they only add content scoring, so this gate lives
 // solely in the builtin processor.
-func (p *BuiltinProcessor) trustedFromAuthorised(env *bongov1.QueueEnvelope, fromHeader string) bool {
+func (p *BuiltinProcessor) trustedFromAuthorised(env *bongov1.QueueEnvelope, raw []byte) bool {
 	userID := env.GetAuthUserId()
 	if userID == "" {
 		return true
@@ -666,11 +702,11 @@ func (p *BuiltinProcessor) trustedFromAuthorised(env *bongov1.QueueEnvelope, fro
 		})
 		return true
 	}
-	parsed, err := netmail.ParseAddress(strings.TrimSpace(fromHeader))
+	addr, err := mail.StrictFromAddress(raw)
 	if err != nil {
 		return false
 	}
-	ok, err := p.authorizer.CanSendAs(userID, strings.ToLower(parsed.Address))
+	ok, err := p.authorizer.CanSendAs(userID, strings.ToLower(addr))
 	if err != nil {
 		p.logger.Warn("antispam: sender authorisation check failed, applying DMARC", "error", err)
 		return false

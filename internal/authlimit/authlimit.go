@@ -5,6 +5,7 @@
 package authlimit
 
 import (
+	"crypto/sha256"
 	"strings"
 	"sync"
 	"time"
@@ -14,6 +15,10 @@ import (
 // swept for entries whose window has elapsed, keeping memory O(active failing
 // keys) without a background timer.
 const sweepEvery = 1024
+
+// maxEntries bounds the keys held at once, whatever the number of source
+// addresses and account names a client sends.
+const maxEntries = 100_000
 
 type state struct {
 	count int
@@ -83,15 +88,13 @@ func (l *Limiter) Record(key string) bool {
 
 	l.sweep++
 	if l.sweep >= sweepEvery {
-		l.sweep = 0
-		for k, st := range l.entries {
-			if l.now().Sub(st.first) > l.window {
-				delete(l.entries, k)
-			}
-		}
+		l.dropExpired()
 	}
 
 	st := l.entries[key]
+	if st == nil && len(l.entries) >= maxEntries {
+		l.makeRoom()
+	}
 	if st == nil || l.now().Sub(st.first) > l.window {
 		l.entries[key] = &state{count: 1, first: l.now()}
 		return 1 >= l.max
@@ -100,15 +103,46 @@ func (l *Limiter) Record(key string) bool {
 	return st.count >= l.max
 }
 
+// dropExpired removes the entries whose window has elapsed. The caller holds mu.
+func (l *Limiter) dropExpired() {
+	l.sweep = 0
+	for k, st := range l.entries {
+		if l.now().Sub(st.first) > l.window {
+			delete(l.entries, k)
+		}
+	}
+}
+
+// makeRoom brings a full map down to nine tenths, so its cost is spread over
+// the next maxEntries/10 new keys. Expired entries go first, then keys that are
+// not blocked, and blocked ones only when nothing else is left. The caller
+// holds mu.
+func (l *Limiter) makeRoom() {
+	l.dropExpired()
+	const target = maxEntries / 10 * 9
+	for _, blockedToo := range []bool{false, true} {
+		for k, st := range l.entries {
+			if len(l.entries) <= target {
+				return
+			}
+			if blockedToo || st.count < l.max {
+				delete(l.entries, k)
+			}
+		}
+	}
+}
+
 // pairKey builds the per-(IP, account) key. The prefix and NUL separators keep
 // it from colliding with a plain IP key. The account is lowercased and trimmed
 // only; aliases are deliberately not resolved, as that would need a lookup that
 // reveals whether an account exists. Legacy accounts differing only by case
 // share a pair; that edge is accepted. A pair keeps its own window, so a live
 // pair started late in an earlier IP window can be forgiven into a new one,
-// allowing at most one burst of about twice the limit.
+// allowing at most one burst of about twice the limit. The account is whatever
+// the client typed, so the key holds its hash: a fixed size.
 func pairKey(ip, account string) string {
-	return "acct\x00" + ip + "\x00" + strings.ToLower(strings.TrimSpace(account))
+	sum := sha256.Sum256([]byte(strings.ToLower(strings.TrimSpace(account))))
+	return "acct\x00" + ip + "\x00" + string(sum[:])
 }
 
 // Fail records a failed attempt against both the source IP and the
