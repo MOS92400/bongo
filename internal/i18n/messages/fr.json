@@ -375,7 +375,7 @@
   "settings.vacationDesc": "Envoyez une réponse automatique aux personnes qui vous écrivent pendant votre absence. Chaque expéditeur reçoit une réponse par intervalle, jamais les listes de diffusion, les envois en masse, le spam ni les messages automatiques.",
   "settings.vacationEnabled": "Envoyer des réponses automatiques",
   "settings.vacationSubject": "Objet",
-  "settings.vacationSubjectDesc": "Laissez vide pour répondre avec « Auto : » suivi de l'objet d'origine.",
+  "settings.vacationSubjectDesc": "Laissez vide pour répondre avec \"Auto: \" suivi de l'objet d'origine.",
   "settings.vacationBody": "Message",
   "settings.vacationBodyDesc": "Texte brut, jusqu'à 4096 octets. Obligatoire lorsque les réponses sont activées.",
   "settings.vacationStart": "Premier jour",
