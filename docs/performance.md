@@ -206,8 +206,12 @@ hit takes no password-check slot. The cache is memory only, keyed by an HMAC of
 the credential, ends on a password change, an app password revoke, a disabled
 account and a change of `require_app_passwords`, and holds up to 65,536 entries.
 
-Measured effect on a 25,000-connection reconnect wave: not yet measured. The
-step is in `docs/load-testing.md` ("Reconnect wave step").
+Measured on v0.23.0 with 2 shared vCPU and 4 GB: 25,000 clients that connected
+within one minute were all logged in after about 4.5 minutes, with no timeouts. With
+the login cache filled it took about 1.5 minutes. 25,000 idle connections used up to
+2.4 GB (`docs/design/load-test-results-v0.23.0.md`, "Reconnect wave"). Keep
+`imap.max_connections` at a number the memory can hold: about 40,000 connections
+were too many for 4 GB.
 
 ## Known follow-ups
 

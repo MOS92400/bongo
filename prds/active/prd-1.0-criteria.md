@@ -339,7 +339,7 @@ bench now waits for catch-ups and reports `index_lag_at_end`
       stored password against offline cracking, and no deployment runs at the
       scale where login cost limits it yet; capacity under a reconnect wave
       comes from the cap and the login cache above, not from a cheaper hash.
-- [ ] The load test's 25,000-connection step no longer collapses on the
+- [x] The load test's 25,000-connection step no longer collapses on the
       same machine: connections either establish or are refused with a
       temporary error, and the open count rises to the cap.
 
@@ -354,8 +354,11 @@ step peaked at 13,675 connections with timeouts
 saturated node answers busy the same way for every login, unknown users
 included, and busy never counts as a failed login. The handshake cap reads
 the ClientHello before taking a slot, and one source holds at most a quarter
-of the slots. The 25,000-connection step is not yet measured: the operator
-runs section 7.4a of `docs/load-testing.md` on the load-test VMs.
+of the slots.
+
+**Status (2026-12-27, v0.23.0):** met. All 25,000 clients connected in about
+4.5 minutes and stayed connected, with no timeouts
+(`docs/design/load-test-results-v0.23.0.md`, "Reconnect wave").
 
 #### US-P4: Startup and background work do not open every account
 **Size:** S.
@@ -1103,9 +1106,16 @@ Not planned:
 - (60.3 verify) The handshake cap (US-P3) covers implicit TLS only, not
   STARTTLS, HTTPS or the LDAP listener; `docs/design/auth.md` says so.
   Accepted for 1.0.
-- (60.3 verify) Operator measurements still open: the delivery run with the
-  indexer keeping up (US-P2 c3, TASKS 57.3) and the 25,000-connection login
-  step (US-P3 c4, load-testing.md 7.4a).
+- (60.3 verify) Operator measurements, both done on v0.23.0 (2026-12-26 and
+  27): the delivery run with the indexer keeping up (US-P2 c3, TASKS 57.3) and
+  the 25,000-connection login step (US-P3 c4, load-testing.md 7.4a).
+- (v0.23.0 reconnect test) `bongo_auth_busy_total` does not count logins
+  refused by the limit on logins in progress per source address, and those are
+  logged only at debug level, so an operator cannot see them. Count them.
+- (v0.23.0 reconnect test) Nothing relates `imap.max_connections` to the
+  machine's memory: at about 40,000 connections a 4 GB server was stopped by
+  the kernel although the configured cap was 65,000. The default is 1,024.
+  Consider a startup warning.
 - (60.3 verify) If the envelope write fails after delivery and the deferred
   rewrite also fails, the envelope goes to `error/` without its delivery
   progress, so a manual requeue could deliver twice. Needs two disk-write
