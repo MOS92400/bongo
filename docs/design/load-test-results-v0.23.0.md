@@ -1,4 +1,6 @@
-# Load test results: the 1.0 delivery target on v0.23.0
+# Load test results on v0.23.0: the 1.0 delivery target and the reconnect wave
+
+The reconnect wave of 2026-12-27 is in its own section at the end.
 
 2026-12-26. Two 30-minute runs of the 1.0 delivery target on the published v0.23.0
 binary. The target and its conditions are in `docs/load-testing.md` ("Delivery with
@@ -60,3 +62,48 @@ backfill jobs (headers and previews) run every 30 minutes and visit every accoun
 database; the likely cause is a second open connection, with its own cache, for each
 database. That was not profiled. The extra connections are limited per database, so this
 should level off, but runs of 30 minutes cannot show it.
+
+## Reconnect wave (25,000 connections)
+
+2026-12-27, the same two machines and the same v0.23.0 binary. The step is
+`docs/load-testing.md` section 7.4a: 25,000 IMAP IDLE clients connect and log in
+within one minute, and a client that is refused tries again with a growing pause.
+
+**Result: passed.** All 25,000 clients were connected about 4.5 minutes after the start
+and stayed connected until the end of the 15-minute run. No client timed out. In v0.19 the
+same number of clients, spread over 20 minutes, peaked at 13,675 connections with
+485,074 timeouts.
+
+Setup: 5,000 accounts with 5 messages of 2 KB each, four source addresses, and no
+`limits` block, so the defaults for 2 vCPU applied (2 password checks and 4 TLS
+handshakes at once, each with a wait of 3 seconds). No mail was sent during the runs.
+
+| | Main wave | Empty login cache | Filled login cache |
+|---|---|---|---|
+| Duration | 15 min | 3 min | 3 min, straight after the one before |
+| Most connections held | 25,000 | 6,546 (still rising at the end) | 25,000 |
+| Time until all were connected | about 4.5 min | not reached in 3 min | about 1.5 min |
+| Timeouts | 0 | 0 | 0 |
+| Closed by the TLS handshake cap | 178,998 | 166,009 | 35,258 |
+| Login refused with "try again" | 76,766 | 62,532 | 7,366 |
+| Successful login p50 / p99 | 0.69 s / 5.8 s | 2.8 s / 6.0 s | 2 ms / 5.0 s |
+| Resident memory, maximum | 2.4 GB | 0.9 GB | 2.3 GB |
+
+The first two waves both started with an empty login cache. The third shows what
+the cache saves: accounts that had logged in within the last 5 minutes skip the
+password check. In the main wave each account had five clients, so the cache
+helped there too once an account's first login had succeeded. 25,000 separate accounts
+would take longer.
+
+The server's count of refused handshakes matches the clients' count exactly in all
+three waves. `bongo_auth_busy_total` stayed at 0: the node-wide password-check cap was
+never reached. The "try again" answers came from the limit on logins in progress from
+one address (`internal/authlimit`, a wait of 5 seconds), which is reached easily with
+25,000 clients behind four addresses. Real clients come from many addresses and
+would meet the node-wide cap instead. That case was not measured.
+
+**Memory is the next limit.** 25,000 idle connections took up to 2.4 GB of the 4 GB. An
+earlier attempt was invalid, because a second wave was started by mistake while the first
+one was held; there the kernel stopped the server for lack of memory at about 40,000
+connections and 3.3 GB. The test config allows 65,000 connections per listener, which is
+more than 4 GB can hold. The default is 1,024.

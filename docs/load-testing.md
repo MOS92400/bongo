@@ -651,8 +651,9 @@ v0.19 run the 25,000-connection step failed: logins are bound by the TLS
 handshake and bcrypt (about 16 a second per vCPU), connections timed out and
 the open count peaked at 13,675. With the login caps (`limits`, see
 `docs/performance.md`) every connection should either establish or be refused
-at once, and the open count should rise to the cap. **This step has not been
-run since the caps were added: the result is not yet measured.**
+at once, and the open count should rise to the cap. **Passed on v0.23.0**
+(2026-12-27): all 25,000 clients connected in about 4.5 minutes, with no timeouts
+(`docs/design/load-test-results-v0.23.0.md`, "Reconnect wave").
 
 Server config: leave the `limits` block out (the defaults derive from the
 machine) or set it, then restart. Keep `imap.max_connections` and
@@ -680,7 +681,9 @@ least a few thousand). Reading the result:
   about that count.
 - On the server, `bongo_protocol_connections{protocol="imap"}` should climb to
   the offered count or to the cap and stay there, and `bongo_auth_busy_total`
-  shows how many logins were turned away. A second `clients` run of the same
+  shows how many logins the node-wide password-check cap turned away. It does
+  not count logins refused by the limit per source address, which with a few
+  source addresses are most or all of `temporarily_refused`. A second `clients` run of the same
   accounts should show a much lower `imap_login` p50, because the
   verified-credential cache skips bcrypt for 5 minutes.
 - One source address may hold only a quarter of the handshake slots. With
