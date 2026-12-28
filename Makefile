@@ -1,4 +1,4 @@
-.PHONY: all build dist loadtest-bundle storage-report bench bench-compare soak generate test test-race test-integration test-upgrade test-all fmt fmt-check lint check-image-pins sec clean run dev ui-test ui-test-headed ui-test-setup ui-shots validate seed config-doc
+.PHONY: all build dist loadtest-bundle storage-report bench bench-compare soak generate test test-race test-integration test-e2e test-upgrade test-all fmt fmt-check lint check-image-pins sec clean run dev ui-test ui-test-headed ui-test-setup ui-shots validate seed config-doc
 
 BINARY     := bongo
 IMPORT_BIN := bongo-import
@@ -109,14 +109,18 @@ test-cover:
 test-integration:
 	go test -race -tags=integration -timeout 800s -skip '^TestUpgradeFromV017$$' ./test/integration/...
 
+## Starts dev servers in process and walks through the web UI over HTTP (~20 s).
+test-e2e:
+	go test -race -tags=e2e -timeout 5m ./test/e2e/...
+
 ## test-upgrade builds v0.17.0 from its tag (may download its Go toolchain), runs it
 ## on a seeded data directory and upgrades it in place (docs/compatibility.md).
 test-upgrade:
 	go test -race -tags=integration -timeout 10m -run '^(TestUpgradeFromV017|TestUpgradeMarkerListIsComplete)$$' ./test/integration/...
 
 ## Everything CI runs, in CI's order. Use this before pushing.
-test-all: fmt-check test-race test-integration test-upgrade
-	@echo "test-all: unit + integration passed, formatting clean"
+test-all: fmt-check test-race test-integration test-e2e test-upgrade
+	@echo "test-all: unit + integration + e2e passed, formatting clean"
 
 ## Quality targets
 

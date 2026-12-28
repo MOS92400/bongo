@@ -240,7 +240,7 @@ type seedUser struct {
 var seedUsers = []seedUser{
 	{email: "admin@localhost", password: "admin"},
 	{email: "alice@localhost", password: "alice123"},
-	{email: "bob@localhost", password: "bob123"},
+	{email: "bob@localhost", password: "bob12345"},
 	{email: "charlie@localhost", password: "charlie123"},
 }
 

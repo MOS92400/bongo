@@ -167,8 +167,38 @@ type testUser struct {
 
 var testUsers = []testUser{
 	{email: "alice@localhost", password: "alice123", name: "Alice"},
-	{email: "bob@localhost", password: "bob123", name: "Bob"},
+	{email: "bob@localhost", password: "bob12345", name: "Bob"},
 	{email: "charlie@localhost", password: "charlie123", name: "Charlie"},
+}
+
+// createTestUser adds u through the admin form, which wants the password twice.
+// It reports false, without an error, when the address is already taken: make dev
+// seeds the server that the validation run has just filled.
+func createTestUser(client *http.Client, baseURL string, u testUser) (bool, error) {
+	resp, err := client.PostForm(baseURL+"/admin/users", url.Values{
+		"email":            {u.email},
+		"display_name":     {u.name},
+		"password":         {u.password},
+		"password_confirm": {u.password},
+	})
+	if err != nil {
+		return false, fmt.Errorf("POST /admin/users: %w", err)
+	}
+	closeHTTPBody(resp)
+	switch resp.StatusCode {
+	case http.StatusOK:
+		return true, nil
+	case http.StatusSeeOther:
+		// Without an admin session every request is redirected to the login page.
+		if loc := resp.Header.Get("Location"); strings.HasPrefix(loc, "/login") {
+			return false, fmt.Errorf("not signed in as admin: redirected to %s", loc)
+		}
+		return true, nil
+	case http.StatusConflict:
+		return false, nil
+	default:
+		return false, fmt.Errorf("status %d", resp.StatusCode)
+	}
 }
 
 func phase1UserSetup(c *checker, baseURL, adminEmail, adminPassword, imapAddr string) *http.Client {
@@ -190,22 +220,8 @@ func phase1UserSetup(c *checker, baseURL, adminEmail, adminPassword, imapAddr st
 
 	// Create 3 test users.
 	for _, u := range testUsers {
-		resp, err := adminClient.PostForm(baseURL+"/admin/users", url.Values{
-			"email":        {u.email},
-			"display_name": {u.name},
-			"password":     {u.password},
-		})
-		if err != nil {
-			c.check("Users", "Create "+u.email, fmt.Errorf("POST /admin/users: %w", err))
-			continue
-		}
-		closeHTTPBody(resp)
-		// 303 See Other is the expected redirect on success.
-		if resp.StatusCode == http.StatusSeeOther || resp.StatusCode == http.StatusOK {
-			c.check("Users", "Create "+u.email, nil)
-		} else {
-			c.check("Users", "Create "+u.email, fmt.Errorf("status %d", resp.StatusCode))
-		}
+		_, err := createTestUser(adminClient, baseURL, u)
+		c.check("Users", "Create "+u.email, err)
 	}
 
 	// Verify each user can auth via IMAP.
@@ -279,12 +295,12 @@ func phase2SMTPDelivery(c *checker, smtpAddr, adminEmail, adminPassword string) 
 			subject: "Quick question", body: "Can you check the staging environment?"},
 
 		// Bob -> Alice: 3 emails (one HTML multipart/alternative).
-		{from: "bob@localhost", fromPass: "bob123", to: "alice@localhost",
+		{from: "bob@localhost", fromPass: "bob12345", to: "alice@localhost",
 			subject: "Status update", body: "Everything is on track."},
-		{from: "bob@localhost", fromPass: "bob123", to: "alice@localhost",
+		{from: "bob@localhost", fromPass: "bob12345", to: "alice@localhost",
 			subject: "HTML report", body: "<html><body><h1>Report</h1><p>All systems go.</p></body></html>",
 			contentType: "multipart/alternative"},
-		{from: "bob@localhost", fromPass: "bob123", to: "alice@localhost",
+		{from: "bob@localhost", fromPass: "bob12345", to: "alice@localhost",
 			subject: "Deployment schedule", body: "We deploy on Friday at 3pm."},
 
 		// Charlie -> Alice,Bob (CC): 2 emails.
@@ -439,7 +455,7 @@ func phase3IMAPOperations(c *checker, imapAddr string) {
 	defer client.Close()
 
 	// Login as bob.
-	if err := client.Login("bob@localhost", "bob123").Wait(); err != nil {
+	if err := client.Login("bob@localhost", "bob12345").Wait(); err != nil {
 		c.check("IMAP", "Login bob", fmt.Errorf("LOGIN: %w", err))
 		return
 	}
@@ -769,7 +785,7 @@ var contactTestUsers = []contactTestUser{
 		},
 	},
 	{
-		email: "bob@localhost", password: "bob123",
+		email: "bob@localhost", password: "bob12345",
 		contacts: []struct{ name, email, phone, company string }{
 			{"Ines Moreau", "ines@design.example.fr", "+33-1-5555-1001", "DesignStudio"},
 			{"Karl Weber", "karl@ops.example.de", "+49-30-5555-2001", "OpsGroup"},
@@ -935,7 +951,7 @@ func calendarTestData() []calendarTestUser {
 			},
 		},
 		{
-			email: "bob@localhost", password: "bob123",
+			email: "bob@localhost", password: "bob12345",
 			events: []ev{
 				{title: "Budget Review", desc: "Q1 actuals vs forecast", startDate: d(1), startTime: "14:00", endDate: d(1), endTime: "15:00"},
 				{title: "PR Review Session", desc: "Review auth refactor PR", startDate: d(2), startTime: "11:00", endDate: d(2), endTime: "12:00"},
@@ -1146,7 +1162,7 @@ func phase7WebAuth(c *checker, baseURL string) {
 	}
 
 	// Verify /admin returns 403 for non-admin user.
-	bobClient := loginWebClient(baseURL, "bob@localhost", "bob123")
+	bobClient := loginWebClient(baseURL, "bob@localhost", "bob12345")
 	// Use a no-redirect client with bob's cookies.
 	jar := &simpleCookieJar{cookies: make(map[string][]*http.Cookie)}
 	bobURL, _ := url.Parse(baseURL)
@@ -1195,7 +1211,7 @@ func phase8Antispam(c *checker, smtpAddr, imapAddr string) {
 	time.Sleep(3 * time.Second)
 
 	// 3. Connect as bob via IMAP and check that spam landed in Junk.
-	junkCount, inboxHasSpam, err := checkSpamRouting(imapAddr, "bob@localhost", "bob123")
+	junkCount, inboxHasSpam, err := checkSpamRouting(imapAddr, "bob@localhost", "bob12345")
 	c.check("Antispam", "Spam routed to Junk folder", err)
 	if err == nil {
 		if junkCount > 0 {
@@ -1211,7 +1227,7 @@ func phase8Antispam(c *checker, smtpAddr, imapAddr string) {
 	}
 
 	// 4. Mark spam as spam (move to Junk flag) to train Bayesian filter.
-	err = markJunkAsSpam(imapAddr, "bob@localhost", "bob123")
+	err = markJunkAsSpam(imapAddr, "bob@localhost", "bob12345")
 	c.check("Antispam", "Mark Junk messages as \\Junk (Bayesian training)", err)
 }
 
@@ -1702,19 +1718,23 @@ func runSeedOnly(baseURL, smtpAddr, imapAddr string) {
 
 	// Create test users via admin HTTP.
 	adminClient := loginWebClient(baseURL, *adminUser, *adminPass)
+	created, existing := 0, 0
 	for _, u := range testUsers {
-		resp, err := adminClient.PostForm(baseURL+"/admin/users", url.Values{
-			"email":        {u.email},
-			"display_name": {u.name},
-			"password":     {u.password},
-		})
-		if err != nil {
+		isNew, err := createTestUser(adminClient, baseURL, u)
+		switch {
+		case err != nil:
 			fmt.Fprintf(os.Stderr, "  failed to create %s: %v\n", u.email, err)
-			continue
+		case isNew:
+			created++
+		default:
+			existing++
 		}
-		closeHTTPBody(resp)
 	}
-	fmt.Printf("  created %d test users\n", len(testUsers))
+	if created+existing < len(testUsers) {
+		fmt.Fprintln(os.Stderr, "seed stopped: the other steps need every test user")
+		os.Exit(1)
+	}
+	fmt.Printf("  test users: %d created, %d already there\n", created, existing)
 
 	// Send realistic emails via SMTP.
 	sent := 0
@@ -1855,7 +1875,7 @@ var seedEmails = []seedEmail{
 		date:    seedNow.Add(-1 * time.Hour),
 	},
 	{
-		from: "bob@localhost", fromPass: "bob123", to: "admin@localhost",
+		from: "bob@localhost", fromPass: "bob12345", to: "admin@localhost",
 		subject: "Meeting Tomorrow: Budget Review",
 		body:    "Hi,\n\nJust a reminder about our budget review meeting tomorrow at 2pm. I've prepared the Q1 actuals vs forecast spreadsheet.\n\nKey highlights:\n- We're 8% under budget on cloud infrastructure\n- Developer tooling spend is up 12% (new IDE licenses)\n- We saved $8K/quarter by switching from Splunk to Loki\n\nSee you tomorrow.\n\nBob",
 		date:    seedNow.Add(-24 * time.Hour),
@@ -1873,7 +1893,7 @@ var seedEmails = []seedEmail{
 		date:    seedNow.Add(-5 * time.Hour),
 	},
 	{
-		from: "bob@localhost", fromPass: "bob123", to: "admin@localhost",
+		from: "bob@localhost", fromPass: "bob12345", to: "admin@localhost",
 		subject: "Code review: PR #847 - Auth refactor",
 		body:    "Hi,\n\nCould you take a look at PR #847 when you get a chance? It's the auth middleware refactor we discussed.\n\nMain changes:\n- Moved session validation to middleware (was duplicated in 6 handlers)\n- Added rate limiting on login attempts\n- TOTP flow now uses signed cookies instead of server-side sessions\n\nAll tests passing, including the new edge cases for expired tokens.\n\nBob",
 		date:    seedNow.Add(-6 * time.Hour),
@@ -1891,7 +1911,7 @@ var seedEmails = []seedEmail{
 		date:    seedNow.Add(-1*time.Hour - 15*time.Minute),
 	},
 	{
-		from: "bob@localhost", fromPass: "bob123", to: "admin@localhost",
+		from: "bob@localhost", fromPass: "bob12345", to: "admin@localhost",
 		subject: "Team offsite planning",
 		body:    "Hi team,\n\nI'm starting to plan our Q2 offsite. Current thinking:\n\n- Date: March 15-16\n- Location: Mountain View or Half Moon Bay\n- Focus: Architecture roadmap for H2 + team building\n\nPlease fill out the preference survey by Friday.\n\nBob",
 		date:    seedNow.Add(-96 * time.Hour),
@@ -1903,7 +1923,7 @@ var seedEmails = []seedEmail{
 		date:    seedNow.Add(-7 * time.Hour),
 	},
 	{
-		from: "bob@localhost", fromPass: "bob123", to: "admin@localhost",
+		from: "bob@localhost", fromPass: "bob12345", to: "admin@localhost",
 		subject: "Happy birthday!",
 		body:    "Hey! Just wanted to wish you a happy birthday. Hope you have a great day!\n\nLet's celebrate with cake at the next standup.\n\nBob",
 		date:    seedNow.Add(-10 * time.Hour),
@@ -2029,7 +2049,7 @@ func seedContactsAndEvents(baseURL string) {
 			},
 		},
 		{
-			email: "bob@localhost", password: "bob123",
+			email: "bob@localhost", password: "bob12345",
 			contacts: []seedContact{
 				{"Admin", "admin@localhost", "+1-555-0100", "Example Labs"},
 				{"Alice Johnson", "alice@localhost", "+1-555-0101", "Example Labs"},

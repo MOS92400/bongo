@@ -4,7 +4,6 @@ package e2e
 
 import (
 	"context"
-	"crypto/tls"
 	"fmt"
 	"net"
 	"net/http"
@@ -63,14 +62,9 @@ func TestE2EDevMode(t *testing.T) {
 	}
 
 	// 1. Health endpoint returns 200.
-	// Dev mode uses self-signed HTTPS, so skip certificate verification.
-	httpsAddr := fmt.Sprintf("https://127.0.0.1:%d", cfg.Web.Port)
-	insecureClient := &http.Client{
-		Transport: &http.Transport{
-			TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, //nolint:gosec // test only
-		},
-	}
-	resp, err := insecureClient.Get(httpsAddr + "/health/ready")
+	// The dev role always serves the web UI over plain HTTP.
+	client := &http.Client{Timeout: 10 * time.Second}
+	resp, err := client.Get(fmt.Sprintf("http://127.0.0.1:%d/health/ready", cfg.Web.Port))
 	if err != nil {
 		t.Fatalf("health check: %v", err)
 	}
