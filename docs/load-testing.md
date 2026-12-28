@@ -763,7 +763,7 @@ their ranges.
 ### 7.7a Peak RSS under backlog
 
 Memory must stay under a bound while the delivery spool and the search indexer
-are both behind. Results from 2026-12-28 and the proposed bound (512 MiB) are in
+are both behind. Results from 2026-12-28 and the bound (512 MiB) are in
 `docs/performance.md` ("Both queues full, on Linux").
 
 1. Set `telemetry.pprof = true` and `telemetry.prometheus.enabled = true` for

@@ -382,9 +382,9 @@ of the slots.
 **Size:** M. **Needs:** US-P1.
 
 **Acceptance Criteria:**
-- [ ] With a backlogged pipeline and indexer, resident memory stays under a
+- [x] With a backlogged pipeline and indexer, resident memory stays under a
       bound set from US-P1 (the 3.2 GB seen once is the case to explain).
-- [ ] The cause of any growth is found with the exposed Go runtime metrics
+- [x] The cause of any growth is found with the exposed Go runtime metrics
       and a heap profile, and fixed or recorded.
 - [x] Bleve and SQLite caches have explicit sizes, documented.
 
@@ -411,8 +411,9 @@ spool at its cap, the index queue full and every user awaiting a catch-up:
 peak RSS 432 MiB with 200 accounts, 157 MiB in the setup that once reached
 3.2 GB, 377 MiB with 1 MiB messages. The growth is SQLite page caches (2 MiB
 for each open database) and messages being parsed for the index; both are
-bounded (`docs/performance.md`, "Both queues full, on Linux"). Proposed bound:
-512 MiB for that run, awaiting the operator.
+bounded (`docs/performance.md`, "Both queues full, on Linux"). The operator set the
+bound for that run at 512 MiB on 2026-12-28, so US-P5 is met. The slow rise in
+the 24-hour soak is a separate item, recorded in 8.2.
 
 #### US-P6: The hot path logs and writes only what it needs
 **Size:** S.
