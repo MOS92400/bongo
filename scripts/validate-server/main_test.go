@@ -2,9 +2,51 @@ package main
 
 import (
 	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
+
+	"github.com/bongo-project/bongo/internal/auth"
 )
+
+// The fake server applies the server's own password rule, so a stricter rule
+// fails here and not in make dev.
+func TestCreateTestUser(t *testing.T) {
+	taken := map[string]bool{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := auth.ValidateNewPassword(r.FormValue("password"), r.FormValue("password_confirm")); err != nil {
+			http.Error(w, err.Error(), http.StatusUnprocessableEntity)
+			return
+		}
+		if taken[r.FormValue("email")] {
+			http.Error(w, "taken", http.StatusConflict)
+			return
+		}
+		taken[r.FormValue("email")] = true
+		w.Header().Set("Location", "/admin/users")
+		w.WriteHeader(http.StatusSeeOther)
+	}))
+	defer srv.Close()
+	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+
+	for _, u := range testUsers {
+		if isNew, err := createTestUser(client, srv.URL, u); err != nil || !isNew {
+			t.Errorf("first create of %s = %v, %v; want true, nil", u.email, isNew, err)
+		}
+		if isNew, err := createTestUser(client, srv.URL, u); err != nil || isNew {
+			t.Errorf("second create of %s = %v, %v; want false, nil", u.email, isNew, err)
+		}
+	}
+	if _, err := createTestUser(client, srv.URL, testUser{email: "x@localhost", password: "short"}); err == nil {
+		t.Error("a refused password was reported as success")
+	}
+
+	login := httptest.NewServer(http.RedirectHandler("/login", http.StatusSeeOther))
+	defer login.Close()
+	if _, err := createTestUser(client, login.URL, testUsers[0]); err == nil {
+		t.Error("a redirect to the login page was reported as success")
+	}
+}
 
 func TestSeedTasksFor(t *testing.T) {
 	today := time.Date(2026, 11, 4, 0, 0, 0, 0, time.UTC)

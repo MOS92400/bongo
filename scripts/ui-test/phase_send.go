@@ -59,7 +59,7 @@ func phase9Send(c *checker, browser *rod.Browser) {
 	bobPage := browser.MustPage("")
 	defer bobPage.MustClose()
 
-	if err := login(bobPage, "bob@localhost", "bob123"); err != nil {
+	if err := login(bobPage, "bob@localhost", "bob12345"); err != nil {
 		c.check("Send", "Bob login", err)
 		return
 	}

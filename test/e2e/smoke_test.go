@@ -4,7 +4,6 @@ package e2e
 
 import (
 	"context"
-	"crypto/tls"
 	"fmt"
 	"io"
 	"net/http"
@@ -62,15 +61,12 @@ func setupSmokeAgent(t *testing.T) *smokeClient {
 		t.Fatal("agent not ready in time")
 	}
 
-	baseURL := fmt.Sprintf("https://127.0.0.1:%d", cfg.Web.Port)
+	// The dev role always serves the web UI over plain HTTP.
+	baseURL := fmt.Sprintf("http://127.0.0.1:%d", cfg.Web.Port)
 
 	jar, _ := cookiejar.New(nil)
-	transport := &http.Transport{
-		TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, //nolint:gosec // test only
-	}
 	client := &http.Client{
-		Jar:       jar,
-		Transport: transport,
+		Jar: jar,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) >= 20 {
 				return fmt.Errorf("too many redirects")
@@ -395,8 +391,7 @@ func TestFullUserJourney(t *testing.T) {
 
 		// After logout, accessing a protected page should redirect to login.
 		noRedirectClient := &http.Client{
-			Jar:       sc.client.Jar,
-			Transport: sc.client.Transport,
+			Jar: sc.client.Jar,
 			CheckRedirect: func(req *http.Request, via []*http.Request) error {
 				return http.ErrUseLastResponse
 			},
@@ -477,8 +472,15 @@ func TestVisualRegressionBaseline(t *testing.T) {
 		if !strings.Contains(string(body), "--bongo-blue") {
 			t.Error("bongo.css does not contain --bongo-blue variable")
 		}
-		if !strings.Contains(string(body), "--msg-unread-border") {
-			t.Error("bongo.css does not contain --msg-unread-border variable")
+	})
+
+	t.Run("unread_rows_are_styled", func(t *testing.T) {
+		status, body := sc.get(t, "/static/css/bongo-components.css")
+		if status != http.StatusOK {
+			t.Fatalf("bongo-components.css status = %d, want 200", status)
+		}
+		if !strings.Contains(body, ".msg-row.unread") {
+			t.Error("bongo-components.css does not style unread message rows")
 		}
 	})
 

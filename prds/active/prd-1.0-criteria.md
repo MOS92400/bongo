@@ -1186,6 +1186,8 @@ Not planned:
   (build tag `e2e`) fails on v0.23.0 and `main`: it asks for HTTPS and the dev server
   answers in HTTP. No CI job or Makefile target runs it, so nobody saw it. Repair it and run it in
   CI, or delete it if `test/integration` covers the same steps.
+  Fixed on 2026-12-28: the tests use HTTP, and CI (integration job) and `make test-all`
+  run them (`make test-e2e`).
 - (operator, 2026-12-20; release scope 1.0, checked in 60.7) Storage at scale:
   the 1.0 load test also reports storage growth per account (Pebble, SQLite,
   Bleve and blobs) at its largest size. Expected to be fine, as earlier load

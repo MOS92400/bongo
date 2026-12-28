@@ -22,7 +22,7 @@ make build        # generate + build bin/bongo and bin/bongo-import
 make test         # go test ./...          (fast; SKIPS integration)
 make test-race    # go test -race ./...
 make test-integration   # behind //go:build integration, ~6 min, starts real servers
-make test-all     # fmt-check + test-race + test-integration - run before pushing
+make test-all     # fmt-check + test-race + test-integration + test-e2e + test-upgrade - run before pushing
 make lint         # golangci-lint run
 make sec          # gosec ./...
 make dev          # build, run a dev server, seed test data

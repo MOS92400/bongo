@@ -94,6 +94,8 @@ jobs:
       # Matches the Makefile test-integration target. The upgrade test has its
       # own job (it needs the v0.17.0 tag and builds it): make test-upgrade.
       - run: go test -race -tags=integration -timeout 800s -skip '^TestUpgradeFromV017$' ./test/integration/...
+      # Matches the Makefile test-e2e target.
+      - run: go test -race -tags=e2e -timeout 5m ./test/e2e/...
 
   # Starts v0.17.0 on a seeded data directory, stops it and starts this build
   # on the same directory (docs/compatibility.md, "Upgrade path"). The test
