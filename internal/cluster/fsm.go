@@ -147,6 +147,10 @@ func (f *FSM) noteIndexQueueFull(key string) {
 // updateDerivedIndexes).
 var indexQueueDepth = 4096 // a var so tests can fill it cheaply
 
+// indexGate, when set, is called by the index worker before each chunk and
+// catch-up and may block. Only a soakhooks build sets it; nil in a release.
+var indexGate func()
+
 // slowIndexThreshold is the point at which derived indexing is considered
 // anomalous and gets logged. Opening a user's SQLite and Bleve handles for the
 // first time is the usual cause; it should still be well under this.
@@ -319,6 +323,9 @@ func (b *liveMailBatch) add(userID string, doc store.MailIndexDoc) {
 // put (a delete must not overtake the put it follows), and the commands are
 // counted done only after the flush, so WaitIdle and shutdown wait for it.
 func (f *FSM) indexChunk(items []indexItem) {
+	if indexGate != nil {
+		indexGate()
+	}
 	for range items {
 		observability.SearchIndexBacklog.Dec()
 	}
