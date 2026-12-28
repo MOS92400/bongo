@@ -325,9 +325,6 @@ func TestPOP3DeleteAndQuit(t *testing.T) {
 	c.expectOK()
 	c.close()
 
-	// Wait for move to propagate.
-	time.Sleep(1 * time.Second)
-
 	// Session 2: Verify message is gone.
 	c = dialPOP3(t, pop3Addr)
 	c.login(email, "testpass")

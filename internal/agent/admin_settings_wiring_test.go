@@ -1,7 +1,6 @@
 package agent
 
 import (
-	"context"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -27,36 +26,7 @@ func runAgentWithKeys(t *testing.T, cfg *config.Config, fk config.FileKeys, logs
 		t.Fatalf("NewAgent: %v", err)
 	}
 	a.SetFileKeys(fk)
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	go func() { done <- a.Run(ctx) }()
-	stop := func() {
-		cancel()
-		select {
-		case <-done:
-		case <-time.After(15 * time.Second):
-			t.Error("Run did not return after cancel")
-		}
-	}
-	t.Cleanup(func() { _ = a.Shutdown() })
-	deadline := time.Now().Add(20 * time.Second)
-	for !a.Ready() {
-		select {
-		case err := <-done:
-			t.Fatalf("Run exited before ready: %v", err)
-		default:
-		}
-		if time.Now().After(deadline) {
-			cancel()
-			// Shutdown in the cleanup must not race a Run still starting.
-			if _, ok := waitRunStopped(done, runStopTimeout); !ok {
-				t.Error("Run did not return after cancel")
-			}
-			t.Fatal("agent not ready in time")
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-	return a, stop
+	return a, runBuiltAgent(t, a)
 }
 
 func classifyViaAgent(t *testing.T, a *Agent, msg string) *bongov1.StageResult {

@@ -125,7 +125,7 @@ func TestFilterRuleRouting(t *testing.T) {
 	// Deliver email from newsletter@example.com.
 	sendMessage(t, smtpAddr, "newsletter@example.com", email, "Weekly Digest", "This is a newsletter.")
 
-	time.Sleep(2 * time.Second)
+	waitMailboxCount(a, userID, "Updates", 1)
 
 	// Verify message landed in "Updates" (not INBOX).
 	updatesMsgs, _, _ := a.Mailboxes.ListMessagesPaged(userID, "Updates", 0, 10)
@@ -179,7 +179,7 @@ func TestFilterRulePriority(t *testing.T) {
 	// Deliver email from boss@ with subject "urgent report".
 	sendMessage(t, smtpAddr, "boss@company.com", email, "Urgent report needed", "Please review ASAP.")
 
-	time.Sleep(2 * time.Second)
+	waitMailboxCount(a, userID, "Important", 1)
 
 	// Verify: moved to "Important" (rule 1 matched first).
 	importantMsgs, _, _ := a.Mailboxes.ListMessagesPaged(userID, "Important", 0, 10)
@@ -212,7 +212,7 @@ func TestFilterRuleDisabled(t *testing.T) {
 	// Deliver email from test@example.com.
 	sendMessage(t, smtpAddr, "test@example.com", email, "Hello", "Normal message.")
 
-	time.Sleep(2 * time.Second)
+	waitMailboxCount(a, userID, "INBOX", 1)
 
 	// Verify message in INBOX (rule was disabled).
 	inboxMsgs, _, _ := a.Mailboxes.ListMessagesPaged(userID, "INBOX", 0, 10)
@@ -376,9 +376,12 @@ func TestFilterRulesRunInPriorityOrderUntilStop(t *testing.T) {
 			}
 			wantB := 1
 			if stop {
+				// Nothing to wait for: give a wrong copy time to land.
 				wantB = 0
+				time.Sleep(time.Second)
+			} else {
+				waitMailboxCount(a, userID, "FromB", wantB)
 			}
-			time.Sleep(time.Second)
 			if msgs, _, _ := a.Mailboxes.ListMessagesPaged(userID, "FromB", 0, 10); len(msgs) != wantB {
 				t.Errorf("FromB holds %d, want %d", len(msgs), wantB)
 			}

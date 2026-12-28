@@ -40,47 +40,43 @@ func peerRunConfig(t *testing.T, bind, advertise string) *config.Config {
 	return cfg
 }
 
-// runAgentUntilReady starts Run and waits for readiness. The returned stop
-// cancels and waits for Run to return.
+// runAgentUntilReady builds an agent, starts Run and waits for readiness. The
+// returned stop cancels and waits for Run to return.
 func runAgentUntilReady(t *testing.T, cfg *config.Config) (*Agent, func()) {
 	t.Helper()
 	a, err := NewAgent(cfg, testLogger())
 	if err != nil {
 		t.Fatalf("NewAgent: %v", err)
 	}
+	return a, runBuiltAgent(t, a)
+}
+
+// runBuiltAgent starts Run on an agent the caller built, waits for readiness
+// and returns a stop that cancels and waits for Run to return.
+func runBuiltAgent(t *testing.T, a *Agent) (stop func()) {
+	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- a.Run(ctx) }()
-	stop := func() {
+	stop = func() {
 		cancel()
-		select {
-		case err := <-done:
-			if err != nil {
-				t.Errorf("Run: %v", err)
-			}
-		case <-time.After(15 * time.Second):
+		if err, ok := waitRunStopped(done, runStopTimeout); !ok {
 			t.Error("Run did not return after cancel")
+		} else if err != nil {
+			t.Errorf("Run: %v", err)
 		}
 	}
 	t.Cleanup(func() { _ = a.Shutdown() })
-	deadline := time.Now().Add(20 * time.Second)
-	for !a.Ready() {
-		select {
-		case err := <-done:
-			t.Fatalf("Run exited before ready: %v", err)
-		default:
-		}
-		if time.Now().After(deadline) {
+	if runErr, ready := waitAgentReady(a, done, agentReadyTimeout); !ready {
+		if runErr != nil {
 			cancel()
-			// Shutdown in the cleanup must not race a Run still starting.
-			if _, ok := waitRunStopped(done, runStopTimeout); !ok {
-				t.Error("Run did not return after cancel")
-			}
-			t.Fatal("agent not ready in time")
+			t.Fatalf("Run exited before ready: %v", runErr)
 		}
-		time.Sleep(50 * time.Millisecond)
+		// Shutdown in the cleanup must not race a Run still starting.
+		stop()
+		t.Fatalf("agent not ready within %s", agentReadyTimeout)
 	}
-	return a, stop
+	return stop
 }
 
 func dialOpen(addr string) bool {

@@ -15,12 +15,17 @@ import (
 // hanging until the package's go test timeout.
 const runStopTimeout = 2 * time.Minute
 
+// agentReadyTimeout bounds how long a test waits for an agent to become ready.
+// It is generous because a busy CI runner can take tens of seconds; a healthy
+// start returns as soon as the agent is ready.
+const agentReadyTimeout = 2 * time.Minute
+
 // runWiringAgent builds an agent from cfg, applies prepare (after NewAgent,
 // before Run), runs it until Ready and stops it in t.Cleanup, failing on a Run
 // error.
 func runWiringAgent(t *testing.T, cfg *config.Config, logger *slog.Logger, prepare func(a *Agent)) *Agent {
 	t.Helper()
-	return startTestAgent(t, cfg, logger, prepare, nil, 15*time.Second)
+	return startTestAgent(t, cfg, logger, prepare, nil, agentReadyTimeout)
 }
 
 // startTestAgent runs an agent from cfg until Ready and stops it in
