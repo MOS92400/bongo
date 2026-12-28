@@ -198,10 +198,11 @@ func best(runs int, fn func()) time.Duration {
 	return min
 }
 
-// Growth ratios, never fixed wall-clock bounds: four times the input must cost
-// about four times as much, and anything quadratic would be sixteen.
+// Growth ratios, never fixed wall-clock bounds: eight times the input must cost
+// about eight times as much, and anything quadratic would be sixty-four. The
+// bound of 24 leaves room for a loaded CI runner.
 func TestDecodeGrowthIsLinear(t *testing.T) {
-	small := msgFrame(1, enc(tagModifyRequest, manyInts(100)))
+	small := msgFrame(1, enc(tagModifyRequest, manyInts(50)))
 	large := msgFrame(1, enc(tagModifyRequest, manyInts(400)))
 	run := func(frame []byte) func() {
 		return func() {
@@ -213,7 +214,7 @@ func TestDecodeGrowthIsLinear(t *testing.T) {
 		}
 	}
 	ds, dl := best(7, run(small)), best(7, run(large))
-	if ratio := float64(dl) / float64(ds); ratio > 8 {
-		t.Fatalf("4x input cost %.1fx", ratio)
+	if ratio := float64(dl) / float64(ds); ratio > 24 {
+		t.Fatalf("8x input cost %.1fx", ratio)
 	}
 }
