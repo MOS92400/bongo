@@ -258,34 +258,39 @@ func TestBounceGeneration(t *testing.T) {
 		t.Fatalf("Enqueue: %v", err)
 	}
 
-	// Wait for queue worker to process and generate bounce.
-	time.Sleep(15 * time.Second)
+	// Poll for the bounce in the sender's mailbox: the queue worker polls on its
+	// own interval.
+	const bounceTimeout = 60 * time.Second
+	for deadline := time.Now().Add(bounceTimeout); !hasMailWithSubject(t, a, userID, "Undelivered"); time.Sleep(100 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("no bounce message in the sender's mailbox within %s", bounceTimeout)
+		}
+	}
+}
 
-	// Check that bounce appeared in sender's INBOX.
-	mailPrefix := fmt.Sprintf("/user/%s/mail/", userID)
-	iter, err := a.Store.PrefixScan([]byte(mailPrefix))
+// hasMailWithSubject reports whether the user holds a message whose subject
+// contains want.
+func hasMailWithSubject(t *testing.T, a *agent.Agent, userID, want string) bool {
+	t.Helper()
+	iter, err := a.Store.PrefixScan([]byte(fmt.Sprintf("/user/%s/mail/", userID)))
 	if err != nil {
 		t.Fatalf("PrefixScan: %v", err)
 	}
-
-	bounceFound := false
+	defer iter.Close()
 	for iter.Next() {
-		val, _ := iter.Value()
+		val, err := iter.Value()
+		if err != nil {
+			t.Fatalf("reading mail: %v", err)
+		}
 		var meta bongov1.MailMeta
 		if err := proto.Unmarshal(val, &meta); err != nil {
-			continue
+			t.Fatalf("parsing MailMeta: %v", err)
 		}
-		if strings.Contains(meta.Subject, "Undelivered") {
-			bounceFound = true
-			t.Logf("bounce found: subject=%q from=%q", meta.Subject, meta.From)
-			break
+		if strings.Contains(meta.Subject, want) {
+			return true
 		}
 	}
-	iter.Close()
-
-	if !bounceFound {
-		t.Error("bounce message not found in sender's mailbox")
-	}
+	return false
 }
 
 func TestRateLimiting(t *testing.T) {

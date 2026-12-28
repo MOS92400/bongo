@@ -277,6 +277,11 @@ in Phase S its effect on speed, measured by US-P1.
       the rule, three of four comparisons on 2026-12-03 agreed on all 60 gated
       figures, but one invocation's runs differed on delivered messages a
       second (12.08 against 14.10) while other work shared the machine (8.2).
+      2026-12-28: with the fsync bucket bound and byte totals under 1 MiB no
+      longer gated, the two runs of both invocations agreed on a busy machine;
+      the invocations differed from each other on three latencies
+      (docs/performance.md). Repeat on the final load test's machine (#362)
+      before ticking.
 - [x] `report-compare` (from the load-test tool) compares two reports and
       flags any figure that is worse by more than 10%.
 - [x] Figures for v0.17.0 are recorded as the baseline in `docs/storage.md`
@@ -400,6 +405,14 @@ with spool depth, and the non-Go part grew with the SQLite files to 75 MiB.
 Not covered: an indexer backlog (the Mac's fsync made the pipeline the
 bottleneck), large stores, and the 3.2 GB case. The bound is the operator's,
 from the run in `docs/load-testing.md` 7.7a on the Linux load-test machine.
+
+**Status (2026-12-28):** measured on Linux (container, 2 CPUs, 4 GiB) with the
+spool at its cap, the index queue full and every user awaiting a catch-up:
+peak RSS 432 MiB with 200 accounts, 157 MiB in the setup that once reached
+3.2 GB, 377 MiB with 1 MiB messages. The growth is SQLite page caches (2 MiB
+for each open database) and messages being parsed for the index; both are
+bounded (`docs/performance.md`, "Both queues full, on Linux"). Proposed bound:
+512 MiB for that run, awaiting the operator.
 
 #### US-P6: The hot path logs and writes only what it needs
 **Size:** S.
@@ -973,7 +986,9 @@ Not planned:
   attempt (attempts are counted on failure, not on start).
 - (US-P5) Profile memory with the indexer backed up (needs a gated-indexer
   hook or a Linux machine where the pipeline outpaces the indexer), and on a
-  large store; the 3.2 GB case is still unexplained.
+  large store; the 3.2 GB case is still unexplained. Done on 2026-12-28 with
+  `BONGO_SOAK_INDEX_GATE` (US-P5 status); the 3.2 GB case did not reproduce.
+  Left: a large store.
 - (US-P3) The verified-credential cache holds a fixed 65,536 entries (about
   10 MiB), not a configurable or derived bound.
 - (US-P3) loadgen classes a handshake-cap close on implicit TLS as
@@ -1059,7 +1074,8 @@ Not planned:
   restart, and it counts a message that arrives after its timeout as lost.
   Reconnect, and report late and lost separately.
 - (v0.19 load test) report-compare: report the fsync bucket-edge figure for
-  information only, give byte figures an absolute floor, and measure the
+  information only, give byte figures an absolute floor (both done on
+  2026-12-28), and measure the
   search index after a final merge; then rerun the US-P1 agreement check on a
   dedicated-vCPU machine (ccx13).
 - (v0.19 CI) Flaky tests seen in CI on 14 December 2026, each passing on
@@ -1162,13 +1178,21 @@ Not planned:
   would serve all four), filters_test.go (three), vacation_test.go,
   imap_test.go and pop3_test.go; antispam_test.go:73, filters_test.go:381 and
   outbound_test.go:262 are not yet classified.
+  Fixed on 2026-12-28: `divergedIdler` removes a message through a store with
+  no hub after IDLE's diff has run (both tests fail again when the numbering
+  comes from the store); the agent helpers wait up to 2 minutes; every sleep
+  that waited for a delivery now polls, except the POP3 one, which is gone
+  because QUIT answers after the deletion. The short sleeps left in
+  filters_test.go and vacation_test.go check that nothing more arrives, so
+  they cannot fail on a slow runner.
 - (CI, 2026-12-22; release scope 1.0, test-only)
   `TestNotificationForUnknownMessageIsSkipped` (internal/imap) failed once on
   #356, a documentation change; 160 local runs with the race detector passed.
   It delivers a message silently right after `+ idling` and expects the client
   never to hear of it. Since Phase 62 IDLE diffs once after that reply, so on a
   slow runner the message lands before the diff and is correctly reported. The
-  test needs to wait until the diff is done before it delivers.
+  test needs to wait until the diff is done before it delivers. Fixed in
+  1135b92b (a fence message).
 - (CI, 2026-12-21; release scope 1.0, test-only) Port flake in the agent
   tests: `TestShutdownStopsRealWorkersWithoutCtxCancel` failed once on #353
   with "web listen: listen tcp 127.0.0.1:…: bind: address already in use" and

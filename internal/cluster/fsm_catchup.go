@@ -211,6 +211,9 @@ func userOfKey(key []byte) string {
 // indexer worker (never on the apply path). It reports whether more users are
 // still waiting.
 func (f *FSM) catchupOne() (more bool) {
+	if indexGate != nil {
+		indexGate()
+	}
 	userID, ok := f.catchup.start()
 	if !ok {
 		return false

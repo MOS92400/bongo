@@ -171,9 +171,11 @@ func TestEvalGrowthIsLinear(t *testing.T) {
 			}
 		}
 	}
-	small, large := build(500), build(2000)
+	// Quadratic growth would be about 64x. A 4x step with a bound of 8 left
+	// too little room: a loaded CI runner measured 8.3x for linear code.
+	small, large := build(250), build(2000)
 	ds, dl := best(7, run(small)), best(7, run(large))
-	if ratio := float64(dl) / float64(ds); ratio > 8 {
-		t.Fatalf("4x entries cost %.1fx", ratio)
+	if ratio := float64(dl) / float64(ds); ratio > 24 {
+		t.Fatalf("8x entries cost %.1fx", ratio)
 	}
 }

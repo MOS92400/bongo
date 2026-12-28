@@ -115,10 +115,55 @@ func deleteAndExpungeByUID(t *testing.T, c *imapclient.Client, uid uint32) {
 	}
 }
 
-// divergedIdler is the shared starting position for the translation tests: a
-// mailbox of three messages, an observer that SELECTed all three, and a second
-// connection that has since removed the first one WITHOUT the observer being
-// told.
+// idleFence is a message that proves an idling session has nothing left to do.
+type idleFence struct {
+	ms      *store.MailboxStore
+	updates *mailboxUpdates
+	uid     uint32
+}
+
+// newIdleFence delivers a fence message as number count of an idling client's
+// mailbox and waits until the session has passed it.
+//
+// IDLE subscribes and then runs one catch-up diff, after the client has
+// already been told it is idling. A silent change that lands before that diff
+// is correctly reported by it, so a test must first know that the server has
+// no diff left to run. The fence is delivered through ms (the store the server
+// shares) and then flagged: the session handles notifications in order, so
+// once the FETCH for the flag change arrives, the arrival before it has been
+// handled, along with any diff it or the entry to IDLE ran. Waiting for the
+// EXISTS alone would not do, because the catch-up can announce the fence while
+// its arrival notification is still queued, and that notification diffs again.
+func newIdleFence(t *testing.T, ms *store.MailboxStore, updates *mailboxUpdates, count uint32) *idleFence {
+	t.Helper()
+
+	f := &idleFence{ms: ms, updates: updates, uid: deliverPollTestMessage(t, ms, "INBOX", "guid-fence")}
+	waitFor(t, "the idling client to be sent the fence EXISTS", func() bool {
+		return slices.Contains(updates.exists(), count)
+	})
+	f.pass(t, store.FlagSeen, imap.FlagSeen)
+	return f
+}
+
+// pass flags the fence and waits for the client to be told. Flag and expunge
+// notifications never diff, so this proves that everything queued before it
+// has been handled. want must not have been on the fence before.
+func (f *idleFence) pass(t *testing.T, flags uint32, want imap.Flag) {
+	t.Helper()
+
+	if err := f.ms.SetFlags(pollTestUser, "INBOX", f.uid, flags); err != nil {
+		t.Fatalf("SetFlags on the fence: %v", err)
+	}
+	waitFor(t, "the idling client to be sent the fence flags", func() bool {
+		return slices.ContainsFunc(f.updates.flags(), func(u flagUpdate) bool {
+			return u.uid == imap.UID(f.uid) && hasIMAPFlag(u.flags, want)
+		})
+	})
+}
+
+// divergedIdler is the shared starting position for the translation tests: an
+// idling observer that has been shown uids 1 to 3 and a fence (uid 4), and a
+// mailbox that has since lost uid 1 WITHOUT the observer being told.
 //
 // The divergence is the entire point. Once the observer's view and the
 // mailbox's real contents disagree, a sequence number computed from the
@@ -127,7 +172,8 @@ func deleteAndExpungeByUID(t *testing.T, c *imapclient.Client, uid uint32) {
 // setup where the two views agree cannot, and would pass against a producer
 // that stamps a sequence number of its own -- which is the bug this guards.
 //
-// Returns the observer (already IDLEing), its recorder, and the actor.
+// Returns the observer's recorder (emptied), its IDLE, and a second connection
+// to act from.
 func divergedIdler(t *testing.T) (*mailboxUpdates, *imapclient.IdleCommand, *imapclient.Client) {
 	t.Helper()
 
@@ -158,16 +204,19 @@ func divergedIdler(t *testing.T) (*mailboxUpdates, *imapclient.IdleCommand, *ima
 	}
 	t.Cleanup(func() { _ = idle.Close() })
 
-	// IDLE subscribes and then catches up (session.Idle), so a removal made
-	// before it is reported at entry: an observer can no longer be left
-	// believing in a message the mailbox lost before IDLE began. The
-	// divergence these tests need is therefore made while idling, from the
-	// observer's own view: it learns of the removal of uid 1 through the
-	// notification, and the view and the mailbox then both hold uids 2 and 3.
-	deleteAndExpungeByUID(t, actor, 1)
-	waitFor(t, "the observer to be sent the first EXPUNGE", func() bool {
-		return slices.Equal(observerUpdates.expunges(), []uint32{1})
-	})
+	// Only a removal made after IDLE's catch-up diff goes unreported, and only
+	// one made through a store with no hub attached announces itself to nobody.
+	newIdleFence(t, ms, observerUpdates, 4)
+	silent := newDirectMailboxStore(ps)
+	if err := silent.SetFlags(pollTestUser, "INBOX", 1, store.FlagDeleted); err != nil {
+		t.Fatalf("silent SetFlags \\Deleted: %v", err)
+	}
+	if _, err := silent.Expunge(pollTestUser, "INBOX"); err != nil {
+		t.Fatalf("silent Expunge: %v", err)
+	}
+	if got := observerUpdates.expunges(); len(got) != 0 {
+		t.Fatalf("observer was sent EXPUNGE %v, so its view has not diverged", got)
+	}
 	observerUpdates.reset()
 
 	return observerUpdates, idle, actor
@@ -178,8 +227,8 @@ func divergedIdler(t *testing.T) (*mailboxUpdates, *imapclient.IdleCommand, *ima
 // never told, so it keeps showing a message that no longer exists.
 //
 // It also pins WHICH sequence number is correct. The observer believes the
-// mailbox is [uid1 uid2 uid3], so uid3 is its message 3. The mailbox really
-// holds [uid2 uid3], where uid3 is message 2. A producer that computes a
+// mailbox starts [uid1 uid2 uid3], so uid3 is its message 3. The mailbox really
+// starts [uid2 uid3], where uid3 is message 2. A producer that computes a
 // sequence number from the mailbox sends 2, the observer drops uid2, and the
 // message the user was reading disappears while the deleted one stays.
 func TestIdlingClientLearnsOfExpungeInItsOwnNumbering(t *testing.T) {
@@ -199,7 +248,7 @@ func TestIdlingClientLearnsOfExpungeInItsOwnNumbering(t *testing.T) {
 		t.Fatalf("ending IDLE: %v", err)
 	}
 
-	assertSeqNums(t, got, []uint32{2}, "EXPUNGE delivered during IDLE")
+	assertSeqNums(t, got, []uint32{3}, "EXPUNGE delivered during IDLE")
 }
 
 // storeSeen issues a STORE of \Seen with op against uid on c.
@@ -291,9 +340,9 @@ func TestIdlingClientLearnsOfFlagChange(t *testing.T) {
 					len(got), tt.wantUpdates, got)
 			}
 			last := got[len(got)-1]
-			if last.seqNum != 2 {
-				t.Errorf("flag update addressed sequence number %d, want 2: the observer "+
-					"has been told uid 1 is gone, so uid 3 is its second message", last.seqNum)
+			if last.seqNum != 3 {
+				t.Errorf("flag update addressed sequence number %d, want 3: the observer "+
+					"has not been told uid 1 is gone, so uid 3 is its third message", last.seqNum)
 			}
 			if last.uid != 3 {
 				t.Errorf("flag update carried UID %d, want 3", last.uid)
@@ -466,34 +515,7 @@ func TestNotificationForUnknownMessageIsSkipped(t *testing.T) {
 		t.Fatalf("IDLE: %v", err)
 	}
 
-	// IDLE subscribes and then runs one catch-up diff, after the client has
-	// already been told it is idling. A silent delivery that lands before that
-	// diff is correctly reported by it, so the test must first know that the
-	// server has no diff left to run. A fence message, delivered through ms
-	// (the store the server shares) and then flagged, proves that: the
-	// session handles notifications in order, so once the FETCH for the flag
-	// change arrives, the arrival before it has been handled, along with any
-	// diff it or the entry to IDLE ran. Waiting for the EXISTS alone would not
-	// do, because the catch-up can announce the fence while its arrival
-	// notification is still queued, and that notification diffs again.
-	fence := deliverPollTestMessage(t, ms, "INBOX", "guid-fence")
-	waitFor(t, "the idling client to be sent the fence EXISTS", func() bool {
-		return slices.Contains(updates.exists(), 1)
-	})
-	// Flag and expunge notifications never diff, so passing a flag change of
-	// the fence also proves that everything queued before it has been handled.
-	passFence := func(flags uint32, want imap.Flag) {
-		t.Helper()
-		if err := ms.SetFlags(pollTestUser, "INBOX", fence, flags); err != nil {
-			t.Fatalf("SetFlags on the fence: %v", err)
-		}
-		waitFor(t, "the idling client to be sent the fence flags", func() bool {
-			return slices.ContainsFunc(updates.flags(), func(u flagUpdate) bool {
-				return u.uid == imap.UID(fence) && hasIMAPFlag(u.flags, want)
-			})
-		})
-	}
-	passFence(store.FlagSeen, imap.FlagSeen)
+	fence := newIdleFence(t, ms, updates, 1)
 
 	// Delivered through a second store over the same Pebble with no hub
 	// attached, so the arrival announces itself to nobody and the message lands
@@ -519,7 +541,7 @@ func TestNotificationForUnknownMessageIsSkipped(t *testing.T) {
 	// Once this arrives, the silent message's flag and expunge notifications
 	// have been handled, so the absence of a response for it is not a matter
 	// of timing.
-	passFence(store.FlagSeen|store.FlagFlagged, imap.FlagFlagged)
+	fence.pass(t, store.FlagSeen|store.FlagFlagged, imap.FlagFlagged)
 
 	gotExists := updates.exists()
 	gotExpunges := updates.expunges()
@@ -535,7 +557,7 @@ func TestNotificationForUnknownMessageIsSkipped(t *testing.T) {
 			"the only sequence number available is 0, which addresses nothing", gotExpunges)
 	}
 	for _, u := range gotFlags {
-		if u.uid != imap.UID(fence) || u.seqNum == 0 {
+		if u.uid != imap.UID(fence.uid) || u.seqNum == 0 {
 			t.Errorf("client was sent flag update %+v for a message it was never shown", u)
 		}
 	}
