@@ -710,6 +710,8 @@ someone outside the project is done.
       Status 2026-12-21: de reviewed by @cduch in #349 (96 strings
       corrected: umlauts, grammar, consistent terms), merged; #338 closed.
       es (#339) and fr (#340) still open.
+      Not a condition for 1.0 since 2026-12-28 (decision 17): es and fr ship
+      as they are, and the reviews continue with volunteers.
 
 #### US-Q4: 1.0 is verified
 **Size:** S.
@@ -878,6 +880,10 @@ Not planned:
     v0.17.0 figure of 16; the Phase 63 runs held it with about half the CPU.
     The final load test shows whether a release meets it
     (`docs/load-testing.md`, "Delivery with the index keeping up").
+17. (operator, 2026-12-28) 1.0 does not wait for the native-speaker reviews
+    of es and fr (US-Q3). Both catalogues are complete. Corrections go into
+    whichever release follows them. The Spanish review (#339) is to be done
+    by a volunteer, not paid for.
 
 ### 8.2 Candidates for later
 
