@@ -261,8 +261,8 @@ with 95% of the mail searchable within 5 seconds and none missing. v0.23.0 meets
 ## Memory under backlog (US-P5)
 
 Status: measured on Linux with both queues full (see "Both queues full, on
-Linux" below): peak resident memory was 432 MiB. The proposed bound for that
-run is 512 MiB. This section lists what is bounded, by what, and what could
+Linux" below): peak resident memory was 432 MiB. The bound for that run is
+512 MiB (set on 2026-12-28). This section lists what is bounded, by what, and what could
 explain the one unexplained observation.
 
 ### Profiling tools (nothing new was added)
