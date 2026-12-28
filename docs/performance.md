@@ -260,9 +260,9 @@ with 95% of the mail searchable within 5 seconds and none missing. v0.23.0 meets
 
 ## Memory under backlog (US-P5)
 
-Status: the bound is **not yet measured** on the production machine type. One local profile on a development machine was run (see "Local profile" below); the budget rows it could check are corrected from it, and the rest are still formulas. The operator sets the bound from the US-P1
-baseline using the "Peak RSS under backlog" step in `docs/load-testing.md`
-(section 7.7a). This section lists what is bounded, by what, and what could
+Status: measured on Linux with both queues full (see "Both queues full, on
+Linux" below): peak resident memory was 432 MiB. The proposed bound for that
+run is 512 MiB. This section lists what is bounded, by what, and what could
 explain the one unexplained observation.
 
 ### Profiling tools (nothing new was added)
@@ -420,6 +420,51 @@ The 3.2 GB observation was not reproduced and its cause is not shown by this
 run. Candidate 4 is ruled out by size. Candidate 1 alone would need a live heap far
 above the 90 MiB seen here.
 
+### Both queues full, on Linux (2026-12-28)
+
+Setup: a `soakhooks` build of main after v0.23.0 (linux/arm64,
+`CGO_ENABLED=0`), default configuration with IMAP and POP3 off, in a
+container limited to 2 CPUs and 4 GiB without swap, on the Docker virtual
+machine of an Apple silicon Mac that other work shared. The index worker was
+held with `BONGO_SOAK_INDEX_GATE` while `loadgen smtp` delivered, then
+released (`docs/load-testing.md` 7.7a). Samples about every 5 seconds from
+`/proc/1/smaps_rollup` and `/metrics`. One run of each case; MiB.
+
+| | 200 accounts, 16 KiB | 20 accounts, 16 KiB | 20 accounts, 1 MiB |
+|---|---|---|---|
+| Offered | 400/s for 300 s | 300/s for 74 s | 40/s for 120 s |
+| Accepted (the rest deferred with 4xx or not sent) | 78,232 | 22,044 | 4,799 |
+| Peak spool waiting | 50,027 (the cap) | 16,220 | 30 |
+| Peak index queue | 4,097 (full) | 4,097 (full) | 4,097 (full) |
+| Peak users awaiting a catch-up | 200 | 21 | 20 |
+| Peak RSS while the indexer was held | 160 | 88 | 134 |
+| Peak RSS while it caught up | **432** | 157 | 377 |
+| Peak anonymous | 343 | 108 | 344 |
+| Peak Go heap in use | 140 | 64 | 227 |
+| Peak non-Go anonymous | 176 | 41 | 50 |
+| RSS 20 s after the drain | 356 | 145 | 114 |
+
+- A backlog itself costs little: with the spool at its cap, the index queue
+  full and every user marked, RSS stayed level for over three minutes. The
+  queue holds metadata, and a marked user costs one map entry.
+- The peak comes while the indexer works. With small messages most of the
+  growth is SQLite page caches: in the 20-account run the non-Go part
+  levelled off at 41 MiB for 21 open databases, the 2 MiB cap for each. In
+  the 200-account run it was still growing, towards at most 402 MiB, when
+  the mail ran out.
+- With 1 MiB messages the peak is the Go heap: bodies being read and parsed
+  for the index. It fell back as soon as the queue drained.
+- The 3.2 GB case (20 accounts, 22,000 messages) was repeated in the second
+  column and peaked at 157 MiB. Its cause was not observed directly. It
+  predates the rebuild fix (#298) and the catch-up that replaced indexing in
+  the apply; what remains does not reproduce it.
+
+Not covered: mailboxes larger than about 1,100 messages, client
+connections during the backlog, more accounts than the 256 open databases and
+128 open indexes allow, and amd64. The v0.23.0 delivery runs, with 1,500
+accounts and almost no backlog, reached 1,294 MB RSS on two shared vCPUs, so 512 MiB
+is a bound for this run and not a sizing figure.
+
 ## Baseline benchmark
 
 `loadgen bench` is the fixed short benchmark that any change can be checked
@@ -514,9 +559,36 @@ files and the worst 2-second WAL fsync p99 during the load (38 to 44 sampler
 readings), the start times and the idle readings. The Raft, delivery, SMTP,
 fetch, WAL fsync percentile and disk figures stay gated.
 
+Since 2026-12-28 the WAL fsync p99 is not gated either, because it is a
+histogram's bucket bound, and a total in bytes must differ by at least 1 MiB
+(`--gate-skip-bucket-edges`, `--gate-min-bytes`; `docs/load-testing.md`).
+
 The SMTP p99 under the overload burst stays gated: it rests on 999 samples a
 run (about 10 above the p99), so the rule has no grounds to exclude it, and in
 the reruns below it agreed (118.8 against 122.9 ms and 110.6 against 114.7 ms).
+
+#### Measured on 2026-12-28, main after v0.23.0
+
+Two `make bench` invocations of two runs each, main `065600529bb2`, on the same
+Apple M3 Max. The machine was not quiet: another session's virtual machine
+used one to nine cores throughout, and the one-minute load average was 3 to 13.
+
+| | First invocation | Second invocation | Between the two |
+|---|---|---|---|
+| Gated figures that disagree, rule of 2026-12-03 | 1 | 0 | 5 |
+| The same reports with the rule of 2026-12-28 | 0 | 0 | 3 |
+
+Delivered messages a second were 12.35, 11.70, 12.00 and 12.20 in the four
+runs, and the two invocations' means were 0.7% apart. The figures the new rule no longer
+gates are the WAL fsync p99 (27.5 or 51.2 ms, neighbouring buckets) and the
+address-list index (77,824 or 143,360 bytes). The three that still differ
+between the invocations are the 1 MiB fetch p50 (0.80 and 0.98 ms) and p99
+(1.84 and 2.66 ms) and the SMTP p99 (868 and 967 ms), all slower in the second.
+
+The two runs of each invocation agree, which is what the criterion asks. Two
+invocations some minutes apart do not agree on a shared machine, so compare
+two builds only on a quiet one. The first invocation's "0" follows from its
+report: the fsync p99 was the only figure it named.
 
 #### Measured on 2026-12-03 with the minimum-sample rule
 
