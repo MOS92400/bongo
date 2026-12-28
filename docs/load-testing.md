@@ -763,8 +763,8 @@ their ranges.
 ### 7.7a Peak RSS under backlog
 
 Memory must stay under a bound while the delivery spool and the search indexer
-are both behind. The bound is set by the operator from the baseline run; it is
-**not yet measured** and nothing in the repository claims a figure.
+are both behind. Results from 2026-12-28 and the proposed bound (512 MiB) are in
+`docs/performance.md` ("Both queues full, on Linux").
 
 1. Set `telemetry.pprof = true` and `telemetry.prometheus.enabled = true` for
    this run only. pprof is served on the loopback control listener, never the
@@ -774,13 +774,14 @@ are both behind. The bound is set by the operator from the baseline run; it is
    does not back up the spool. Either point `antivirus.clamav.socket` at a
    test socket that accepts the connection and then never answers (the scan
    then holds each worker), or run the ramp stage above the rate the pipeline
-   processes (`bongo_pipeline_incoming` rising). Back the indexer up the same
-   way, by delivering above the index rate (`bongo_search_index_backlog`
-   rising). No gated-indexer hook exists in a `soakhooks` build (it covers only
-   the GC interval, GC minimum age and disk sample interval, `docs/storage.md`);
-   `indexQueueDepth` can be lowered only inside tests, so a hook would have to
-   be added if the rate alone cannot fill the 4,096-command queue.
-3. Hold the backlog for at least 30 minutes. Every minute record:
+   processes (`bongo_pipeline_incoming` rising). To back the indexer up, use a
+   server built with the `soakhooks` tag and started with
+   `BONGO_SOAK_INDEX_GATE=/path/to/file`: while that file exists the index
+   worker waits, so `bongo_search_index_backlog` rises to 4,096 and then
+   `bongo_search_index_catchup_users` rises. Remove the file to let it catch
+   up, and always before stopping the server, because a shutdown waits for the
+   worker. The peak is during the catch-up, so keep sampling until both are 0.
+3. Hold the backlog until resident memory is level. Every few seconds record:
    - `ps -o rss= -p <pid>`, and on Linux the anon and file split from
      `/proc/<pid>/smaps_rollup` (`Rss`, `Pss_Anon`, `Pss_File`). On macOS use
      `vmmap -summary`; say which OS each figure comes from.
@@ -794,14 +795,7 @@ are both behind. The bound is set by the operator from the baseline run; it is
    `go_memstats_sys_bytes` minus `go_memstats_heap_released_bytes`: the SQLite
    page caches) and file-backed memory (mmapped Bleve segments and bbolt files, which
    the kernel can reclaim). A heap profile alone cannot explain RSS.
-5. Report peak RSS, peak anon RSS and the three parts here:
-
-| Quantity | Value |
-|---|---|
-| Peak RSS under backlog | not yet measured |
-| Peak anon RSS | not yet measured |
-| Peak `go_memstats_heap_inuse_bytes` | not yet measured |
-| Operator's bound (from the US-P1 baseline) | not yet set |
+5. Report peak RSS, peak anonymous RSS and the three parts.
 
 ### 7.8 Failure
 
@@ -901,15 +895,21 @@ when the difference is large enough to be more than process noise:
   `_ms`) outside the threshold must also differ by at least this many
   milliseconds. A 4 KiB fetch of 0.129 against 0.093 ms is which cores the
   scheduler gave each process, not the server.
+- `--gate-min-bytes` (default 1 MiB): the same floor for a total in bytes (a
+  key ending in `_bytes`). Sizes per message have no floor.
+- `--gate-skip-bucket-edges` (default true): the WAL fsync p99 is the upper
+  bound of a histogram bucket, so it moves by a whole bucket (27.5 to 51.2 ms)
+  or not at all, and is not gated. A report that lost the figure still fails.
 
 Every other measured figure is printed after the gated table, under
 `not gated (informational)`, with both values, both sample counts, its
-verdict and the reason (`not gated: 5 samples` or `under the latency floor`).
+verdict and the reason (for example `not gated: 5 samples` or `under the latency floor`).
 It never sets exit 5, and nothing is dropped. A figure whose count a report
 does not hold (a report written before the counts existed) stays gated; a
 figure that one report lacks stays gated as missing unless the other report
 holds it on fewer samples than the minimum. `--gate-min-samples 0
---gate-min-latency-ms 0` gates every figure, as before the rule.
+--gate-min-latency-ms 0 --gate-min-bytes 0 --gate-skip-bucket-edges=false`
+gates every figure, as before the rule.
 
 ### A quick baseline on one machine
 
@@ -952,8 +952,7 @@ POP3 listeners on); the figures are `fetch.pop3_small`, `fetch.pop3_large`,
 IMAP ones.
 
 `bench` checks that its runs agree with the same rule: `--bench-threshold`
-(default 10%), `--gate-min-samples` (default 100) and `--gate-min-latency-ms`
-(default 0.1). The figures it does not gate are listed under
+(default 10%) and the four `--gate-` flags above. The figures it does not gate are listed under
 `agreement.informational` in the JSON, with the reason and whether the runs
 were within the threshold anyway, and in the Markdown summary under "Figures
 not gated (informational)". With the default plan and load these are the
@@ -1003,7 +1002,7 @@ Exit codes, shared by every subcommand unless noted:
      threshold, or a measured result is missing (with --report-compare-gate
      regression: one is worse, missing or a higher error rate); bench: the
      runs do not agree on every gated figure (in both, a figure under
-     --gate-min-samples or --gate-min-latency-ms never sets it); soak: a component's disk use
+     a --gate- limit never sets it); soak: a component's disk use
      did not stay bounded
   6  clients: no operation succeeded because of the configuration or
      reachability (authentication, TLS verification, connection refused, a

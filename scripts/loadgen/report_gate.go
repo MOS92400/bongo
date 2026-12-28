@@ -15,10 +15,11 @@ import (
 // for a latency, when the two values are at least a floor apart. The others
 // are listed as informational, never dropped.
 
-// Defaults of --gate-min-samples and --gate-min-latency-ms.
+// Defaults of --gate-min-samples, --gate-min-latency-ms and --gate-min-bytes.
 const (
 	defaultGateMinSamples   = 100
 	defaultGateMinLatencyMs = 0.1
+	defaultGateMinBytes     = 1 << 20
 )
 
 // gateRule says which measured figures may fail a comparison. The zero rule
@@ -29,19 +30,33 @@ type gateRule struct {
 	// MinLatencyMs is the absolute difference a latency figure (a key ending
 	// in _ms) outside the threshold needs to be gated.
 	MinLatencyMs float64
+	// MinBytes is the same floor for a total in bytes (a key ending in
+	// _bytes). Per-message figures have no floor: a small one is a real
+	// change multiplied by every message.
+	MinBytes float64
+	// SkipBucketEdges leaves bucket-edge figures out of the gate. Such a
+	// figure can only take the value of a histogram's bucket bounds, which
+	// are more than any useful threshold apart, so two runs either match
+	// exactly or differ by a whole bucket.
+	SkipBucketEdges bool
 }
 
 func defaultGateRule() gateRule {
-	return gateRule{MinSamples: defaultGateMinSamples, MinLatencyMs: defaultGateMinLatencyMs}
+	return gateRule{MinSamples: defaultGateMinSamples, MinLatencyMs: defaultGateMinLatencyMs,
+		MinBytes: defaultGateMinBytes, SkipBucketEdges: true}
 }
 
-// addGateFlags registers the rule's two flags on a subcommand's flag set.
+// addGateFlags registers the rule's flags on a subcommand's flag set.
 func addGateFlags(fs *flag.FlagSet, r *gateRule, sub string) {
 	*r = defaultGateRule()
 	fs.Float64Var(&r.MinSamples, "gate-min-samples", defaultGateMinSamples,
 		sub+": samples a figure needs in both reports (or runs) to be gated; a figure with fewer is reported as informational. Single-run figures (start times, idle memory and open files) have 1, so 1 gates them too")
 	fs.Float64Var(&r.MinLatencyMs, "gate-min-latency-ms", defaultGateMinLatencyMs,
 		sub+": absolute difference in milliseconds a latency figure outside the threshold needs to be gated; a smaller one is reported as informational (0 gates every difference)")
+	fs.Float64Var(&r.MinBytes, "gate-min-bytes", defaultGateMinBytes,
+		sub+": absolute difference in bytes a total in bytes outside the threshold needs to be gated; a smaller one is reported as informational (0 gates every difference)")
+	fs.BoolVar(&r.SkipBucketEdges, "gate-skip-bucket-edges", true,
+		sub+": report figures that are a histogram's bucket bound (the fsync p99) as informational; false gates them")
 }
 
 // check refuses a rule that cannot be applied.
@@ -49,7 +64,7 @@ func (r gateRule) check() error {
 	for _, v := range []struct {
 		name string
 		val  float64
-	}{{"--gate-min-samples", r.MinSamples}, {"--gate-min-latency-ms", r.MinLatencyMs}} {
+	}{{"--gate-min-samples", r.MinSamples}, {"--gate-min-latency-ms", r.MinLatencyMs}, {"--gate-min-bytes", r.MinBytes}} {
 		if v.val < 0 || math.IsNaN(v.val) || math.IsInf(v.val, 0) {
 			return fmt.Errorf("%s must be a non-negative number", v.name)
 		}
@@ -58,8 +73,12 @@ func (r gateRule) check() error {
 }
 
 func (r gateRule) String() string {
-	return fmt.Sprintf("a figure is gated with at least %s samples in both and, for a latency, a difference of at least %s ms",
-		strconv.FormatFloat(r.MinSamples, 'f', -1, 64), strconv.FormatFloat(r.MinLatencyMs, 'f', -1, 64))
+	s := fmt.Sprintf("a figure is gated with at least %s samples in both and, for a latency, a difference of at least %s ms, for a total in bytes at least %s bytes",
+		fmtCount(r.MinSamples), fmtCount(r.MinLatencyMs), fmtCount(r.MinBytes))
+	if r.SkipBucketEdges {
+		s += "; a histogram's bucket bound is not gated"
+	}
+	return s
 }
 
 // sampleCounts names, for each measured figure, the key of the count it rests
@@ -136,6 +155,12 @@ func sampleCountOf(key string, flat map[string]float64) (float64, bool) {
 // isLatencyKey says whether a key is a latency in milliseconds.
 func isLatencyKey(key string) bool { return strings.HasSuffix(key, "_ms") }
 
+// isBytesKey says whether a key is a total in bytes.
+func isBytesKey(key string) bool { return strings.HasSuffix(key, "_bytes") }
+
+// isBucketEdgeKey says whether a key is the upper bound of a histogram bucket.
+func isBucketEdgeKey(key string) bool { return strings.HasSuffix(key, "_upper_ms") }
+
 // informational returns why a measured row is not gated, or "" when it is.
 // A count either report lacks keeps the figure gated, so an older report
 // fails safe. A figure one report lacks stays gated (as missing) unless the
@@ -159,6 +184,14 @@ func (g gateRule) informational(r metricRow) string {
 	if r.BaseN != nil && r.CandN != nil {
 		if n := math.Min(*r.BaseN, *r.CandN); n < g.MinSamples {
 			return fmt.Sprintf("not gated: %s samples", fmtCount(n))
+		}
+	}
+	if g.SkipBucketEdges && isBucketEdgeKey(r.Name) {
+		return "not gated: a histogram bucket bound"
+	}
+	if !r.Agree && isBytesKey(r.Name) {
+		if d := math.Abs(*r.Cand - *r.Base); d < g.MinBytes {
+			return fmt.Sprintf("under the size floor: %s bytes apart, floor %s bytes", fmtCount(d), fmtCount(g.MinBytes))
 		}
 	}
 	if !r.Agree && isLatencyKey(r.Name) {
